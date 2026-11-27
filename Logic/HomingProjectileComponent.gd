@@ -94,7 +94,7 @@ func _retarget() -> Node3D:
         return null
     var caster_friendly: bool = is_instance_valid(caster) and caster.get("is_friendly") == true
     var cands := tree.get_nodes_in_group("aim_targets")
-    for p in tree.get_nodes_in_group("player"):
+    for p in TargetSelector.all_players(tree):
         cands.append(p)
     var best: Node3D = null
     var best_d: float = RETARGET_RADIUS

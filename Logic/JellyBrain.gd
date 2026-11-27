@@ -71,10 +71,9 @@ func tick(delta: float, m) -> void:
 		if peaceful and m._mover != null \
 				and m._mover.global_position.y <= m.RIG_HALF_H + 0.1:
 			m._hop()
-	var players: Array = m.get_tree().get_nodes_in_group("player")
-	var pl: Node3D = null
-	if players.size() > 0 and is_instance_valid(players[0]):
-		pl = players[0]
+	# Мультиплеер: ближайший живой игрок (был «первый в группе»).
+	var pl: Node3D = TargetSelector.nearest_player(m.get_tree(), m._live_center) as Node3D
+	if pl != null:
 		_player_rid = pl.get_rid()
 	if pl == null or m._mover == null:
 		return
@@ -155,10 +154,8 @@ func _attack_tick(m, edge: float, to_pl: Vector3) -> void:
 		if _atk_cd_left <= 0.0:
 			_atk_cd_left = ATK_CD
 			m._kick_mover(dir, ATK_KICK)
-			var pls: Array = m.get_tree().get_nodes_in_group("player")
-			if pls.size() > 0 and is_instance_valid(pls[0]) \
-					and pls[0].has_method("take_damage"):
-				var pc = pls[0]
+			var pc = TargetSelector.nearest_player(m.get_tree(), m._live_center)
+			if pc != null and pc.has_method("take_damage"):
 				# Q16 Шаг 6: атакующий (желе) — для Ноты-Рикошета Потока.
 				pc.take_damage(ceili(pc.MAX_HP * ATK_DMG_PCT / 100.0), m)
 		m._mover.apply_central_force(dir * ORBIT_FORCE * 2.0)

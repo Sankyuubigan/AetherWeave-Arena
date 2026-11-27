@@ -39,8 +39,13 @@ func _apply_all_buses() -> void:
     _apply_bus("Bard", bard_volume)
 
 func _ready():
+    # Dedicated server (SPEC §2.3): лимитер/настройки/громкости не нужны —
+    # headless AudioServer не рендерит. НО шины SFX/Bard создаём: это дешёвая
+    # регистрация имён, а их адресует по имени боевой код и тесты.
     _ensure_sfx_bus()
     _ensure_bard_bus()
+    if DisplayServer.get_name() == "headless":
+        return
     _ensure_master_limiter()
     _load_settings()
     _apply_bus("Master", master_volume)

@@ -24,11 +24,35 @@ const SP_MAX: int = 50
 
 var camera: Camera3D
 var spring_arm: Node3D
+## Владеет ли ЭТОТ экземпляр локальным вводом/камерой/HUD (SPEC §2.3).
+## Оффлайн = true (поведение не меняется). В сети спавнер ставит false для
+## чужих персонажей ДО add_child: их ведёт сервер, а не наша мышь/клавиатура.
+## Запрещено выводить это из is_server(): слушающий сервер тоже играет.
+var local_control: bool = true
+## Сетевой id владельца (0 = оффлайн/не назначен). Ставит PlayerSpawner
+## ДО add_child; нужен для маршрутизации RPC и подписи «кто это».
+var net_peer_id: int = 0
+## Марионетка (чужой персонаж): цель, к которой её ведёт сеть, а не физика.
+## Позицию авторитетно считает сервер и присылает снапшотами (Фаза 1 —
+## прямая интерполяция; rollback-реконсиляция будет в Фазе 2).
+var net_target_position: Vector3 = Vector3.ZERO
+var net_target_yaw: float = 0.0
+var net_has_target: bool = false
+## Скорость подтягивания марионетки к серверной цели (1/с). 18 ≈ 55 мс до 63%.
+const NET_INTERP_SPEED := 18.0
 ## Pitch камеры — СКАЛЯР (SSOT). Читать его обратно из базиса пивота нельзя:
 ## в Фазе 1 базис маппится матрицей портала (произвольный yaw/наклон) и
 ## эйлер YXZ такого базиса возвращает мусор (гимбал-флип) → инверсия мыши,
 ## живущая и после деспавна порталов (регресс Q44-R, вердикт юзера 26.11.26).
-var _cam_pitch: float = 0.0
+## Реальная реализация — Logic/Player/PlayerCameraRig.gd; здесь прокси, чтобы
+## пробы и гейты продолжали писать player._cam_pitch без правок.
+var _cam_pitch: float:
+    get:
+        return _cam_rig.cam_pitch if _cam_rig != null else 0.0
+    set(v):
+        if _cam_rig != null:
+            _cam_rig.cam_pitch = v
+var _cam_rig: Node = null
 var graphics_wrapper: Node3D
 var spell_caster: Node
 
@@ -49,16 +73,22 @@ var input_locked: bool = false
 
 var hud_hp: ProgressBar
 var hp_label: Label
+var _hud: Node = null    # Logic/Player/PlayerHud.gd
 var is_dying: bool = false
 
 ## Макс HP игрока: враги ада наносят % ОТ ЭТОГО ЧИСЛА (верб. юзера 19.11.26).
 const MAX_HP: int = 100
 
 ## Q44-R порталы v2 (спец, баг №3): фазовое состояние камеры-пивота.
-var _arm_mask: int = 0        # штатная collision_mask SpringArm (Фаза 1 глушит)
-var _shoulder := Vector3.ZERO # локальный оффсет пивота на теле
-var _p2_cam_prev := 1e9       # локальный z камеры у входного портала (кадр назад)
-var _p2_t0_seen := 0          # t0 последнего захода (сброс prev на новый проход)
+## Живёт в PlayerCameraRig (Logic/Player/PlayerCameraRig.gd). Здесь прокси
+## для проб, которые читают player.get("_shoulder").
+var _arm_mask: int = 0
+var _shoulder: Vector3:
+    get:
+        return _cam_rig.shoulder if _cam_rig != null else Vector3.ZERO
+    set(v):
+        if _cam_rig != null:
+            _cam_rig.shoulder = v
 
 ## В.7 (вердикт 09): поза-боб в активной стойке — модель качается по синусу
 ## в такт биту (beat_len от /root/RhythmConductor); T3 «Потока» — плавная
@@ -80,23 +110,22 @@ var _since_landing := 1e9
 
 func _ready():
     process_physics_priority = 100 # перенос портала в тике РАНЬШЕ камеры (спец)
-    add_to_group("player") # цель для врагов ада (HellEnemyBase)
+    add_to_group("player") # ЛЕГАСИ: старые сцены/пробы ищут только "player"
+    add_to_group("players") # мультиплеер: все игроки (TargetSelector)
     camera = $SpringArm3D/Camera3D
     spring_arm = $SpringArm3D
     graphics_wrapper = $GraphicsWrapper
     spell_caster = $SpellCasterComponent
     
-    if spring_arm:
-        spring_arm.add_excluded_object(self.get_rid())
-        spring_arm.position.y = 0.5
-        # Q44-R (спец, баг №3): SpringArm — ребёнок тела, телепорт матрицей
-        # утаскивал камеру вместе с телом («залезание в окно» невозможно).
-        # top_level: пивот живёт в мире, каждый физ-тик ставим вручную —
-        # штатный след (Фаза 0) или фазовый перенос через портал.
-        _arm_mask = spring_arm.collision_mask
-        _shoulder = spring_arm.position
-        _cam_pitch = spring_arm.rotation.x  # стартовый наклон из сцены
-        spring_arm.top_level = true
+    if spring_arm and local_control:
+        # Пивот/фазы порталов живут в отдельном компоненте (Logic/Player/
+        # PlayerCameraRig.gd): серверная логика камеру не тащит, а пробы
+        # продолжают читать player._cam_pitch / player.spring_arm.
+        _cam_rig = preload("res://Logic/Player/PlayerCameraRig.gd").new()
+        _cam_rig.name = "CameraRig"
+        add_child(_cam_rig)
+        _cam_rig.bind(self, spring_arm, camera)
+        _arm_mask = _cam_rig.arm_mask
 
     if graphics_wrapper:
         graphics_wrapper.position.y = -1.0
@@ -120,7 +149,8 @@ func _ready():
     if session and session.has_state:
         session.restore(self)
 
-    setup_hud()
+    if local_control:
+        setup_hud()
 
     var skill_menu = preload("res://Graphics/SkillMenu.gd").new()
     add_child(skill_menu)
@@ -198,44 +228,38 @@ func _exit_tree():
     if session:
         session.capture(self)
 
+## Сетевой владелец персонажа (PlayerSpawner зовёт до add_child).
+func set_net_peer_id(peer_id: int) -> void:
+    net_peer_id = peer_id
+
+## Цель марионетки от сервера (20 Гц). Экстраполяции нет: снапшоты идут
+## чаще, чем заметен шаг, а интерполяция сглаживает дрожание.
+func set_net_target(pos: Vector3, yaw: float) -> void:
+    net_target_position = pos
+    net_target_yaw = yaw
+    net_has_target = true
+
+## Плавно подтянуть марионетку к серверной цели.
+func _apply_net_target(delta: float) -> void:
+    if not net_has_target:
+        return
+    var weight: float = clampf(delta * NET_INTERP_SPEED, 0.0, 1.0)
+    global_position = global_position.lerp(net_target_position, weight)
+    rotation.y = lerp_angle(rotation.y, net_target_yaw, weight)
+    velocity = Vector3.ZERO
+
 func setup_hud():
-    var hud = CanvasLayer.new()
-    hud.name = "PlayerHUD"
-
-    # 19.11.26 (верб. юзера): панель HP по центру снизу, НАД панелью скиллов,
-    # цифры «20/100» вместо процентов. Оффсеты явные (паттерн TeleportMenu):
-    # низ экрана, 300×28, зазор над ActionBar (слоты 55 px при y=-80).
-    hud_hp = ProgressBar.new()
-    hud_hp.custom_minimum_size = Vector2(300, 28)
-    hud_hp.anchor_left = 0.5
-    hud_hp.anchor_right = 0.5
-    hud_hp.anchor_top = 1.0
-    hud_hp.anchor_bottom = 1.0
-    hud_hp.offset_left = -150
-    hud_hp.offset_right = 150
-    hud_hp.offset_top = -116
-    hud_hp.offset_bottom = -88
-    hud_hp.max_value = MAX_HP
-    hud_hp.value = player_hp
-    hud_hp.show_percentage = false
-    var sb = StyleBoxFlat.new()
-    sb.bg_color = Color(0.2, 0.7, 0.2, 1.0)
-    hud_hp.add_theme_stylebox_override("fill", sb)
-    hud.add_child(hud_hp)
-
-    hp_label = Label.new()
-    hp_label.set_anchors_preset(Control.PRESET_FULL_RECT)
-    hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-    hp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    hp_label.text = "%d/%d" % [player_hp, MAX_HP]
-    hud_hp.add_child(hp_label)
-
-    add_child(hud)
+    # HUD — Presentation-слой (Logic/Player/PlayerHud.gd): серверу ProgressBar
+    # и Label не нужны, поэтому узел создаётся под клиентскую ветку.
+    if _hud == null:
+        _hud = preload("res://Logic/Player/PlayerHud.gd").new()
+        add_child(_hud)
+    hud_hp = _hud.hp_bar
+    hp_label = _hud.hp_label
 
 func update_hud():
-    if hud_hp: hud_hp.value = player_hp
-    if hp_label: hp_label.text = "%d/%d" % [player_hp, MAX_HP]
+    if _hud != null:
+        _hud.set_hp(player_hp)
 
 ## Q35 (юзер 19.11.26): игрок — дружественная цель сердечек, лечится и
 ## инициатор каста. Без heal() сердечко игрока пролетало насквозь.
@@ -314,10 +338,10 @@ func _input(event):
 
     if event is InputEventMouseMotion:
         rotate_y(-event.relative.x * mouse_sensitivity)
-        # Pitch — только в скаляр: rotate_x по узлу в Фазе 1 работал по
-        # маппнутому базису, и эйлер от него инвертировал управление.
-        _cam_pitch = clampf(_cam_pitch - event.relative.y * mouse_sensitivity,
-            -1.2, 1.2)
+        # Pitch — только в скаляр (см. PlayerCameraRig): rotate_x по узлу в
+        # Фазе 1 работал по маппнутому базису и инвертировал управление.
+        if _cam_rig != null:
+            _cam_rig.apply_mouse(event.relative.y, mouse_sensitivity)
 
     if event.is_action_pressed("ui_cancel"):
         Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -344,6 +368,10 @@ func _gui_blocks_capture() -> bool:
         return true
     var forge = get_node_or_null("/root/SkillForgeWindow")
     if forge and forge.get("is_open"):
+        return true
+    # Сетевое меню (F3, Фаза 1): ввод IP требует курсора.
+    var net_menu = get_node_or_null("/root/NetMenu")
+    if net_menu and net_menu.get("is_open"):
         return true
     # Окно телепортера-непися (NPCTeleporter живёт в сцене, не autoload):
     # группа-флаг ставится/снимается в _open_dialog/_close_dialog.
@@ -420,6 +448,11 @@ func _process(delta: float) -> void:
     model.position.y = _bob_base_y + _bob_lift + sin(phase * TAU) * STANCE_BOB_AMP
 
 func _physics_process(delta):
+    # Чужой персонаж в сети: позицию ведёт сервер (снапшоты), локальная
+    # физика не должна с ним спорить — иначе марионетка «плывёт» и дёргается.
+    if not local_control:
+        _apply_net_target(delta)
+        return
     # Смерть (Q30, фидбэк юзера «перс падает сквозь пол»): тело заморожено —
     # коллизия отключена, гравитация не тянет капсулу под пол, камера не ныряет.
     if is_dying:
@@ -427,11 +460,14 @@ func _physics_process(delta):
         return
     # Поллинг идёт мимо системы событий: пока фокус у GUI (печать имени
     # пресета) — сырой ввод игры (WASD/Space) игнорируем.
-    var typing: bool = get_viewport().gui_get_focus_owner() != null
+    # Не наш персонаж (сеть): ввод не читаем — позицию ведёт авторитет.
+    var typing: bool = local_control and get_viewport().gui_get_focus_owner() != null
     # Канал каста (метеор/гром): движение и прыжок заблокированы.
     var casting: bool = spell_caster != null and spell_caster.has_method("is_channeling") \
             and spell_caster.is_channeling()
-    var locked: bool = typing or casting or input_locked
+    # Чужой персонаж (сеть): клавиатуру не слушаем вообще — иначе на нашей
+    # машине все персонажи прыгают/бегут по одному вводу.
+    var locked: bool = typing or casting or input_locked or not local_control
     var input_dir = Vector2.ZERO if locked else Vector2(
         int(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
         int(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - int(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
@@ -585,52 +621,9 @@ func _physics_process(delta):
     move_and_slide()
     _update_camera_pivot()
 
-## Q44-R (спец, баг №3 + чек-лист п.4): пивот камеры больше НЕ ребёнок тела —
-## top_level, позиция ставится вручную каждый физ-тик. Три фазы:
-## 0 — штатный след за телом; 1 — тело перенесено матрицей портала, камера
-## продолжает жить на входной стороне: rigid-формула m⁻¹·(тело·офсет) =
-## «поза, как будто тело не телепортировалось» (точная при любом yaw/pitch —
-## M·(T·L) = (M·T)·L), аватар виден через окно; 2 — камера пересекла
-## плоскость входа (cam_z + → −): pivot = m·pivot — ТОЧНО совпадает с обычным
-## следом (ассоциативность умножения трансформов), дальше Фаза 0. Откат тела
-## через выходной портал (мета p2_entry == partner) чистит меты — Фаза 0.
-## Страховка спеца: Фаза 1 дольше 2 с — форс-резолв в штатный след.
+## Q44-R: пивот камеры и фазовый перенос через порталы вынесены в
+## Logic/Player/PlayerCameraRig.gd (Presentation-слой). Три фазы (0/1/2),
+## rigid-формулы и страховки — там же, дословно из исходника.
 func _update_camera_pivot() -> void:
-    if spring_arm == null:
-        return
-    var entry = null
-    if has_meta("p2_entry"):
-        entry = get_meta("p2_entry")
-        if entry == null or not (entry is Node3D) or not is_instance_valid(entry):
-            entry = null
-            remove_meta("p2_entry")
-    var phase1: bool = entry != null
-    var t0 := 0
-    if phase1:
-        t0 = int(get_meta("p2_t0"))
-        if t0 != _p2_t0_seen:
-            _p2_t0_seen = t0
-            _p2_cam_prev = 1e9
-    # В Фазе 1 пивот на входной стороне — пружина не должна ловить геометрию
-    # портальной зоны; штатная маска возвращается в Фазе 0.
-    spring_arm.collision_mask = 0 if phase1 else _arm_mask
-    var local := Transform3D(Basis(Vector3(1, 0, 0), _cam_pitch), _shoulder)
-    if not phase1:
-        spring_arm.global_transform = global_transform * local
-        return
-    var m: Transform3D = entry.call("portal_matrix")
-    spring_arm.global_transform = m.affine_inverse() * (global_transform * local)
-    spring_arm.reset_physics_interpolation()
-    if Time.get_ticks_msec() - t0 > 2000:
-        remove_meta("p2_entry")
-        remove_meta("p2_t0")
-        spring_arm.global_transform = global_transform * local
-        return
-    var cam_z: float = entry.to_local(camera.global_position).z
-    if _p2_cam_prev > 0.0 and cam_z <= 0.0:
-        spring_arm.global_transform = m * spring_arm.global_transform
-        spring_arm.reset_physics_interpolation()
-        remove_meta("p2_entry")
-        remove_meta("p2_t0")
-    else:
-        _p2_cam_prev = cam_z
+    if _cam_rig != null:
+        _cam_rig.step()

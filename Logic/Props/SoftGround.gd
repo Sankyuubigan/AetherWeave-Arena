@@ -70,7 +70,8 @@ func _ready() -> void:
 		print("[SOFT-GROUND] ready dent_scale=%.2f (коллизия плоская!)" % dent_scale)
 
 func _physics_process(delta: float) -> void:
-	var player := get_tree().get_first_node_in_group("player") as CharacterBody3D
+	# Мультиплеер: ближайший живой игрок к этому участку (был «первый в группе»).
+	var player := TargetSelector.nearest_player(get_tree(), global_position) as CharacterBody3D
 	if player != null and player.is_on_floor():
 		var local := to_local(player.global_position)
 		var half := patch_size * 0.5

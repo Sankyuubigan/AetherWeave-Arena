@@ -95,7 +95,7 @@ func _find_hurt_ally() -> Node3D:
     if tree == null:
         return null
     var cands := tree.get_nodes_in_group("aim_targets")
-    for p in tree.get_nodes_in_group("player"):
+    for p in TargetSelector.all_players(tree):
         cands.append(p)
     if is_instance_valid(caster) and not cands.has(caster):
         cands.append(caster)

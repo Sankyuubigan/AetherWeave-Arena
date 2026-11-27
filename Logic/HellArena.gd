@@ -28,10 +28,21 @@ var _noise: FastNoiseLite
 var _loading_layer: CanvasLayer
 var _loading_label: Label
 
+## Детерминизм арены (SPEC §7.4): все случайности идут от одного arena_seed,
+## чтобы сервер и клиенты построили ИДЕНТИЧНУЮ карту. 0 = одиночная игра,
+## сид берётся случайным (прежнее поведение не меняется).
+var arena_seed: int = 0
+## Визуальный декор (камни/шпили/лава) на headless не нужен — серверу важны
+## только коллайдеры и навмеш.
+var _decor: bool = true
+
 func _ready():
 	print("Runtime: Generating Hell Arena...")
+	if arena_seed == 0:
+		arena_seed = randi()
+	_decor = not NetRole.is_headless()
 	_noise = FastNoiseLite.new()
-	_noise.seed = randi()
+	_noise.seed = arena_seed
 	# Хаотичнее лесной карты: чаще, больше октав, амплитуда 5 м.
 	_noise.frequency = 0.02
 	_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
@@ -42,12 +53,21 @@ func _ready():
 	# регенераций; паттерн ProceduralArena: шаги по кадрам + оверлей стадии).
 	_generate_async()
 
+## Детерминированный RNG от arena_seed и канала. Один и тот же (seed, channel)
+## даёт одинаковую последовательность на сервере и у всех клиентов.
+func _rng(channel: int) -> RandomNumberGenerator:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash(str(arena_seed) + ":" + str(channel))
+	return r
+
 func _generate_async() -> void:
 	_make_loading_overlay()
 	await get_tree().process_frame
 	await _gen_step("Рельеф ада...", _add_terrain)
 	await _gen_step("Шпили и камни...", _add_rocks)
-	await _gen_step("Навигация мобов...", _add_navmesh)
+	# Навмеш нужен только серверу (там живёт ИИ мобов) — SPEC §7.4.
+	if NetRole.is_server():
+		await _gen_step("Навигация мобов...", _add_navmesh)
 	await _gen_step("Лава и свет...", _add_lava)
 	await _gen_step("Существа и игрок...", _add_entities)
 
@@ -56,15 +76,20 @@ func _generate_async() -> void:
 	add_child(profiler)
 
 	print("Runtime: Hell Arena generation complete!")
-	_loading_layer.queue_free()
+	if _loading_layer != null:
+		_loading_layer.queue_free()
 
 func _gen_step(text: String, fn: Callable) -> void:
-	_loading_label.set_text(text)
+	if _loading_label != null:
+		_loading_label.set_text(text)
 	await get_tree().process_frame
 	fn.call()
 	await get_tree().process_frame
 
 func _make_loading_overlay() -> void:
+	# На headless нет экрана — оверлей загрузки бессмысленен (SPEC §2.3).
+	if NetRole.is_headless():
+		return
 	_loading_layer = CanvasLayer.new()
 	_loading_layer.layer = 90
 	add_child(_loading_layer)
@@ -87,6 +112,8 @@ func _add_terrain():
 	TerrainBuilder.build(self, _height, TERRAIN_SIZE, "hell")
 
 ## Камни (нейро-проп) + базальтовые шпили (процедурные конусы) — хаос без кубов.
+## ВАЖНО: скаттер даёт и визуал, и КОЛЛИЗИЮ, поэтому на headless он обязан
+## остаться (иначе сервер не увидит препятствий) — вырезается только окклюдер.
 func _add_rocks():
 	var rock_mesh: Mesh = load("res://Graphics/Environment/Props/test_stone/test_stone_mesh_0.res")
 	if rock_mesh == null:
@@ -103,14 +130,16 @@ func _add_rocks():
 	spire_mat.albedo_color = Color(0.07, 0.05, 0.05) # угольный базальт
 	spire_mesh.material = spire_mat
 
-	var rng := RandomNumberGenerator.new()
+	var rng := _rng(1)   # канал 1: камни
 	var half := TERRAIN_SIZE / 2.0 - 10.0
 	_add_scatter_group("Rocks", rock_mesh, 120, rng, half, 4.0, 10.0, 0.6, 2.4, true)
-	_add_scatter_group("Spires", spire_mesh, 60, rng, half, 8.0, 10.0, 0.6, 1.8, true, true) # +окклюдеры (Q2)
+	var rng_sp := _rng(2)  # канал 2: шпили
+	_add_scatter_group("Spires", spire_mesh, 60, rng_sp, half, 8.0, 10.0, 0.6, 1.8, true, true) # +окклюдеры (Q2)
 
 ## Сокращённый скаттер из ProceduralArena (чанки MultiMesh + коллизия-цилиндры).
 func _add_scatter_group(group_name: String, mesh: Mesh, count: int, rng: RandomNumberGenerator, half: float, spacing: float, spawn_clear_radius: float, scale_lo: float, scale_hi: float, always_scale: bool, with_occluders: bool = false) -> void:
-	rng.seed = randi()
+	# Сид уже задан вызывающим (детерминированный канал от arena_seed) —
+	# перезапись randi() здесь ломала бы воспроизводимость карты.
 	var aabb := mesh.get_aabb()
 	var lift := -minf(aabb.position.y, 0.0) - aabb.size.y * 0.1
 	var aabb_center := aabb.position + aabb.size * 0.5
@@ -158,37 +187,40 @@ func _add_scatter_group(group_name: String, mesh: Mesh, count: int, rng: RandomN
 	group_root.name = group_name
 	add_child(group_root)
 
-	for key in chunks:
-		var list: Array = chunks[key]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.instance_count = list.size()
-		mm.mesh = mesh
-		var caabb := AABB()
-		var first := true
-		for i in list.size():
-			var t: Transform3D = list[i]
-			mm.set_instance_transform(i, t)
-			var ta: AABB = t * mesh.get_aabb()
-			caabb = ta if first else caabb.merge(ta)
-			first = false
-		mm.custom_aabb = caabb.grow(2.0)
+	# Визуальные меши (MultiMesh) на headless не строим — серверу нужны только
+	# коллайдеры и навмеш (SPEC §7.4). Экономит RAM/CPU выделенного сервера.
+	if _decor:
+		for key in chunks:
+			var list: Array = chunks[key]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.instance_count = list.size()
+			mm.mesh = mesh
+			var caabb := AABB()
+			var first := true
+			for i in list.size():
+				var t: Transform3D = list[i]
+				mm.set_instance_transform(i, t)
+				var ta: AABB = t * mesh.get_aabb()
+				caabb = ta if first else caabb.merge(ta)
+				first = false
+			mm.custom_aabb = caabb.grow(2.0)
 
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "%s_%d_%d" % [group_name, key.x, key.y]
-		mmi.multimesh = mm
-		group_root.add_child(mmi)
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = "%s_%d_%d" % [group_name, key.x, key.y]
+			mmi.multimesh = mm
+			group_root.add_child(mmi)
 
-	# Окклюдеры (QUEUE Q2): BoxOccluder3D на инстанс — в Godot 4 авто-окклюзии
-	# без OccluderInstance3D нет; шпили — крупные укрытия, реально отсекают.
-	if with_occluders:
-		for t in instance_transforms:
-			var occ := OccluderInstance3D.new()
-			var box := BoxOccluder3D.new()
-			box.size = aabb.size * t.basis.get_scale()
-			occ.occluder = box
-			occ.transform = t * Transform3D(Basis.IDENTITY, aabb_center)
-			group_root.add_child(occ)
+		# Окклюдеры (QUEUE Q2): BoxOccluder3D на инстанс — в Godot 4 авто-окклюзии
+		# без OccluderInstance3D нет; шпили — крупные укрытия, реально отсекают.
+		if with_occluders:
+			for t in instance_transforms:
+				var occ := OccluderInstance3D.new()
+				var box := BoxOccluder3D.new()
+				box.size = aabb.size * t.basis.get_scale()
+				occ.occluder = box
+				occ.transform = t * Transform3D(Basis.IDENTITY, aabb_center)
+				group_root.add_child(occ)
 
 	# Коллизия: MultiMesh сам не коллизится — один StaticBody, цилиндр на инстанс.
 	var body := StaticBody3D.new()
@@ -226,8 +258,7 @@ func _add_navmesh() -> void:
 
 ## Лава-лужи: эмиссивные диски + оранжевые OmniLight — «хаос в аду».
 func _add_lava():
-	var rng := RandomNumberGenerator.new()
-	rng.seed = randi()
+	var rng := _rng(3)   # канал 3: лава
 	var half := TERRAIN_SIZE / 2.0 - 15.0
 	var lava_root := Node3D.new()
 	lava_root.name = "Lava"
@@ -265,6 +296,12 @@ func _add_lava():
 		lava_root.add_child(light)
 
 func _add_entities():
+	# Спавн сущностей — ТОЛЬКО на сервере (SPEC §2.3/§7.4): клиенты получают
+	# готовых игроков/мобов репликацией, а не создают своих.
+	# В оффлайне is_server() == true, так что сингл работает как раньше.
+	if not NetRole.is_server():
+		return
+
 	# Игрок в центре (смерть в аду возвращает его на MainArena).
 	var player_scene = load("res://Scenes/player.tscn")
 	if player_scene:

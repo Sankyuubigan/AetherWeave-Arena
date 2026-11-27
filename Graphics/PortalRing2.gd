@@ -263,7 +263,8 @@ func _process(delta: float) -> void:
 	_frame += 1
 	if not _on_screen:
 		return
-	var player = get_tree().get_first_node_in_group("player")
+	# Мультиплеер: окно живёт рядом с БЛИЖАЙШИМ игроком (был «первый в группе»).
+	var player = TargetSelector.nearest_player(get_tree(), global_position)
 	if player and player.global_position.distance_to(global_position) > MAX_DIST:
 		return
 	var eye := get_viewport().get_camera_3d()

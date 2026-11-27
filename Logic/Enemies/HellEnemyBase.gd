@@ -160,8 +160,9 @@ func _face(target: Vector3, delta: float) -> void:
 	mesh_node.rotation.y = lerp_angle(mesh_node.rotation.y, atan2(to.x, to.z), delta * 10.0)
 
 ## Выбор цели (Q10: переопределяется FFA-ботом — ближайший живой враг).
+## Мультиплеер: ближайший ЖИВОЙ игрок с учётом фракций, а не «первый в дереве».
 func _acquire_target() -> Node:
-	return get_tree().get_first_node_in_group("player")
+	return TargetSelector.nearest_player(get_tree(), global_position, self)
 
 ## Поведение в бою. База = ближний бой: сближение → удар вплотную на кулдауне.
 func _behaviour(dist: float, dir: Vector3) -> void:

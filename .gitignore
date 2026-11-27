@@ -1,7 +1,12 @@
 # Godot 4 specific
 .godot/
 *.translation
-export_presets.cfg
+# export_presets.cfg — В РЕПО: без него сборка билда невоспроизводима
+# (пресеты Windows Client + Linux Dedicated Server, фильтры include/exclude).
+
+# Готовые билды: 170-330 МБ на сборку, в истории им не место.
+# Собрать заново: --headless --export-release "Windows Client" build/windows/ArenaGame.exe
+/build/
 
 # Project specific
 /test/

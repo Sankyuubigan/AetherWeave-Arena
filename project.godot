@@ -36,6 +36,14 @@ SkillForgeWindow="*res://Graphics/SkillForgeWindow.gd"
 HudToggle="*res://Graphics/HudToggle.gd"
 RhythmConductor="*res://Logic/RhythmConductor.gd"
 RhythmJudge="*res://Logic/RhythmJudge.gd"
+NetworkTime="*res://addons/netfox/network-time.gd"
+NetworkTimeSynchronizer="*res://addons/netfox/network-time-synchronizer.gd"
+NetworkRollback="*res://addons/netfox/rollback/network-rollback.gd"
+NetworkEvents="*res://addons/netfox/network-events.gd"
+NetworkPerformance="*res://addons/netfox/network-performance.gd"
+NetworkManager="*res://Logic/Network/NetworkManager.gd"
+NetMenu="*res://Graphics/NetMenu.gd"
+PlayerSpawner="*res://Logic/Network/PlayerSpawner.gd"
 
 [display]
 

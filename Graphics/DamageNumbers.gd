@@ -15,6 +15,9 @@ const LIFETIME := 1.1
 var _alive: int = 0
 
 func spawn_at(pos: Vector3, amount: int, is_heal: bool) -> void:
+    # Dedicated server (SPEC §2.3): цифр урона на headless нет.
+    if DisplayServer.get_name() == "headless":
+        return
     var scene := get_tree().current_scene
     if scene == null or _alive >= MAX_ALIVE:
         return

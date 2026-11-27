@@ -48,22 +48,10 @@ func _ready() -> void:
 	arm.add_child(_aim_cam)
 
 ## Ближайший ЖИВОЙ враг: игрок или другой FFA-бот (мёртвые не таргетятся —
-## пока лежит кукла, драка идёт между живыми).
+## пока лежит кукла, драка идёт между живыми). Фракции — через CombatRules.
 func _acquire_target() -> Node:
-	var best: Node = null
-	var best_d := 1e12
-	var pool := get_tree().get_nodes_in_group("player")
-	pool.append_array(get_tree().get_nodes_in_group("ffa_bot"))
-	for n in pool:
-		if n == self or not is_instance_valid(n):
-			continue
-		if n.get("is_dead"):
-			continue
-		var d: float = global_position.distance_squared_to(n.global_position)
-		if d < best_d:
-			best_d = d
-			best = n
-	return best
+	return TargetSelector.nearest_in_groups(
+			get_tree(), ["players", "player", "ffa_bot"], global_position, self, self)
 
 ## Атака = каст скилла. Прицельная камера смотрит точно в цель — рейкаст
 ## _aim_context честный (прямо в капсулу цели); requires_target-скиллы

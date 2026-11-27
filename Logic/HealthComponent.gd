@@ -1,49 +1,123 @@
 extends StaticBody3D
+## АДАПТЕР СОВМЕСТИМОСТИ (Фаза 0, SPEC §В3).
+##
+## Логика здоровья переехала в `Logic/Combat/HealthComponent.gd` (extends Node):
+## чистые правила HP/редукции/отражения — без физики и без презентации.
+##
+## Этот файл остаётся для СТАРЫХ сцен и генераторов (dummy.tscn, MainArena,
+## probe_health_buffs, test_energy_blade, MovingDummy/FriendlyDummy и т.д.), где
+## скрипт висит на StaticBody3D. Он держит ТОЛЬКО физику/представление:
+## полоску HP, рэгдолл, скрытие меша, коллизию. Расчёты делегирует ядру.
+##
+## Новый код должен использовать Combat/HealthComponent + Hurtbox + CombatFeedback.
 
-@export var max_health: int = 100
-var current_health: int = 100
-var is_dead: bool = false
-var is_friendly: bool = false # Флаг для определения фракции
+const Core = preload("res://Logic/Combat/HealthComponent.gd")
+const Feedback = preload("res://Logic/Combat/CombatFeedback.gd")
 
-## Баффы Потока Барда (Q16 Шаг 3, инвариант спеца №36): клампы в СЕТТЕРАХ —
-## никакой код не может записать значение вне диапазона (Logic-инвариант).
+@export var max_health: int = 100:
+    set(v):
+        max_health = v
+        if _core != null:
+            _core.max_health = v
+            _sync_bar()
+
+var is_friendly: bool = false # Флаг для определения фракции (цвет полоски)
 @export var damage_reduction: float = 0.0:
     set(v):
         damage_reduction = clampf(v, 0.0, 0.5)
+        if _core != null:
+            _core.damage_reduction = damage_reduction
 @export var reflect_ratio: float = 0.0:
     set(v):
         reflect_ratio = clampf(v, 0.0, 0.6)
+        if _core != null:
+            _core.reflect_ratio = reflect_ratio
 
-## Купол Потока Барда (Q16 Шаг 6): Callable-хук по образцу power_provider —
-## если вернул true, урон полностью съеден прочностью купола (HP не тронут).
-var damage_interceptor: Callable = Callable()
+## Купол Потока Барда: пробрасывается в ядро.
+var damage_interceptor: Callable = Callable():
+    set(v):
+        damage_interceptor = v
+        if _core != null:
+            _core.damage_interceptor = v
 
-## Отражение урона (Шаги 3/6): слушают BardFlowComponent/VFX (кормит купол).
 signal damage_reflected(attacker: Node, reflected_dmg: int, hit_pos: Vector3)
+signal damaged(amount: int, attacker: Node, hit_pos: Vector3)
+signal healed(amount: int)
+signal died(impulse_dir: Vector3, amount: int)
 
 var hp_bar: ProgressBar
 var floating_sprite: Sprite3D
 
+var _core: Node = null
+
+# Совместимые свойства: старый код читает и ПИШЕТ их напрямую
+# (FriendlyDummy ставит current_health, тесты — is_dead).
+var current_health: int:
+    get:
+        return _core.current_health if _core != null else max_health
+    set(v):
+        if _core != null:
+            _core.current_health = v
+            _sync_bar()
+var is_dead: bool:
+    get:
+        return _core.is_dead if _core != null else false
+    set(v):
+        if _core != null:
+            _core.is_dead = v
+
 func _ready():
     add_to_group("aim_targets") # AIM ASSIST Q29: цель наведения (фракция в is_friendly)
-    current_health = max_health
-    
+
+    _core = Core.new()
+    _core.name = "HealthCore"
+    _core.max_health = max_health
+    _core.damage_reduction = damage_reduction
+    _core.reflect_ratio = reflect_ratio
+    _core.is_friendly = is_friendly
+    if damage_interceptor.is_valid():
+        _core.damage_interceptor = damage_interceptor
+    # Возрождение идёт через НАШ respawn(): подклассы (MovingDummy) его
+    # переопределяют — сброс позиции и маршрута должен сохраниться.
+    _core.respawn_handler = respawn
+    add_child(_core)
+
+    # Проброс сигналов ядра наружу (старые подписчики не ломаются).
+    _core.damage_reflected.connect(_on_core_reflected)
+    _core.damaged.connect(_on_core_damaged)
+    _core.healed.connect(_on_core_healed)
+    _core.died.connect(_on_core_died)
+    _core.respawned.connect(_on_core_respawned)
+    _core.health_changed.connect(_on_health_changed)
+
     var mesh = get_node_or_null("MeshInstance3D")
     if mesh:
         mesh.position.y = 0.0
 
+    _build_hp_bar()
+
+    # Цифры урона/лечения и боевая музыка — отдельный клиентский узел
+    # (SPEC §В3: HealthComponent не знает про DamageNumbers/MusicDirector).
+    # На headless CombatFeedback сам отключается первым же _ready.
+    var feedback = Feedback.new()
+    feedback.name = "CombatFeedback"
+    feedback.health = _core
+    feedback.anchor = self
+    add_child(feedback)
+
+func _build_hp_bar() -> void:
     var viewport = SubViewport.new()
     viewport.transparent_bg = true
     viewport.size = Vector2(250, 40)
     viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
     add_child(viewport)
-    
+
     hp_bar = ProgressBar.new()
     hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
     hp_bar.show_percentage = true
     hp_bar.max_value = max_health
-    hp_bar.value = current_health
-    
+    hp_bar.value = max_health
+
     var sb_bg = StyleBoxFlat.new()
     sb_bg.bg_color = Color(0.1, 0.1, 0.1, 0.8)
     var sb_fg = StyleBoxFlat.new()
@@ -52,118 +126,85 @@ func _ready():
         sb_fg.bg_color = Color(0.2, 0.9, 0.2, 1.0)
     else:
         sb_fg.bg_color = Color(0.9, 0.1, 0.1, 1.0)
-        
+
     hp_bar.add_theme_stylebox_override("background", sb_bg)
     hp_bar.add_theme_stylebox_override("fill", sb_fg)
     viewport.add_child(hp_bar)
-    
+
     floating_sprite = Sprite3D.new()
     floating_sprite.texture = viewport.get_texture()
     floating_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
     floating_sprite.position.y = 2.5
     add_child(floating_sprite)
 
-func take_damage(amount: int, impulse_dir: Vector3 = Vector3.ZERO, attacker: Node = null, is_reflected: bool = false):
-    if is_dead:
-        return
+func _sync_bar() -> void:
+    if hp_bar != null and _core != null:
+        hp_bar.max_value = _core.max_health
+        hp_bar.value = _core.current_health
 
-    # Боевой музон: любой урон (в нас или от нас) — сигнал MusicDirector
-    var md = get_node_or_null("/root/MusicDirector")
-    if md:
-        md.note_combat()
+func _on_health_changed(current: int, maximum: int) -> void:
+    if hp_bar != null:
+        hp_bar.max_value = maximum
+        hp_bar.value = current
 
-    # Q16 Шаг 6: купол Потока Барда перехватывает удар ДО потери HP.
-    if damage_interceptor.is_valid() \
-            and bool(damage_interceptor.call(amount, impulse_dir, attacker, is_reflected)):
-        return
+# ── Представление: рэгдолл/меш/коллизия/полоска ────────────────────────────
 
-    # Q16 Шаг 3: редукция баффов (кламп 0..0.5 в сеттере) — до применения.
-    var applied := amount
-    if damage_reduction > 0.0:
-        applied = int(round(float(amount) * (1.0 - damage_reduction)))
+func _on_core_reflected(attacker: Node, reflected_dmg: int, hit_pos: Vector3) -> void:
+    damage_reflected.emit(attacker, reflected_dmg, hit_pos)
 
-    current_health -= applied
+func _on_core_damaged(amount: int, attacker: Node, hit_pos: Vector3) -> void:
+    damaged.emit(amount, attacker, hit_pos)
 
-    # Цифры урона: Graphics-автолоад (в -s-смоках его нет — молча пропускаем)
-    var dn = get_node_or_null("/root/DamageNumbers")
-    if dn:
-        dn.spawn_at(global_position + Vector3(0, 2.2, 0), applied, false)
+func _on_core_healed(amount: int) -> void:
+    healed.emit(amount)
 
-    # Q16 Шаг 3: отражение (Поток Барда). raw (ДО редукции) × reflect_ratio
-    # уходит атакующему. is_reflected=true — гард пинг-понга: отражённый урон
-    # не отражается обратно (два «борда» не пинг-понгуют). Сигнатуры attackers
-    # разнятся (регресс 8a41311) — разбор по числу аргументов метода.
-    if reflect_ratio > 0.0 and not is_reflected and attacker != null \
-            and not attacker.is_queued_for_deletion() and attacker.has_method("take_damage"):
-        var refl := int(round(float(amount) * reflect_ratio))
-        var td_args := 1
-        for m in attacker.get_method_list():
-            if m.name == "take_damage":
-                td_args = m.args.size()
-                break
-        if td_args >= 4:
-            attacker.take_damage(refl, impulse_dir, self, true)
-        elif td_args >= 2:
-            attacker.take_damage(refl, impulse_dir)
-        else:
-            attacker.take_damage(refl)
-        damage_reflected.emit(attacker, refl, global_position + Vector3(0, 2.0, 0))
-
-    if current_health <= 0:
-        current_health = 0
-        hp_bar.value = current_health
-        die(impulse_dir, applied)
-    else:
-        hp_bar.value = current_health
-        
-func heal(amount: int):
-    if is_dead:
-        return
-        
-    current_health += amount
-    if current_health > max_health:
-        current_health = max_health
-
-    hp_bar.value = current_health
-
-    # Цифры лечения: зелёные, с плюсом (Graphics-автолоад)
-    var dn = get_node_or_null("/root/DamageNumbers")
-    if dn:
-        dn.spawn_at(global_position + Vector3(0, 2.2, 0), amount, true)
-
-    print("Получено лечение! ХП: ", current_health)
-
-func die(impulse_dir: Vector3 = Vector3.ZERO, amount: int = max_health):
-    is_dead = true
-
+func _on_core_died(impulse_dir: Vector3, amount: int) -> void:
     # Рэгдолл-смерть (PhysicalBones3D, заказ юзера 18.11.26): компонент вешается
     # генератором сцены (build_dummy.gd). Отброс ∝ смертельному урону.
     var rag = get_node_or_null("Ragdoll")
-    if rag:
+    if rag and rag.has_method("activate"):
         rag.activate(amount, impulse_dir)
-    
+
     var mesh = get_node_or_null("MeshInstance3D")
-    if mesh:
-        mesh.hide()
-    floating_sprite.hide()
-    
+    if mesh and mesh is Node3D:
+        (mesh as Node3D).hide()
+    if floating_sprite != null:
+        floating_sprite.hide()
+
     var col = get_node_or_null("CollisionShape3D")
-    if col:
-        col.set_deferred("disabled", true)
-        
-    await get_tree().create_timer(5.0).timeout
-    respawn()
+    if col != null and col is CollisionShape3D:
+        (col as CollisionShape3D).set_deferred("disabled", true)
+
+    died.emit(impulse_dir, amount)
+
+func _on_core_respawned() -> void:
+    var mesh = get_node_or_null("MeshInstance3D")
+    if mesh and mesh is Node3D:
+        (mesh as Node3D).show()
+    if floating_sprite != null:
+        floating_sprite.show()
+
+    var col = get_node_or_null("CollisionShape3D")
+    if col != null and col is CollisionShape3D:
+        (col as CollisionShape3D).set_deferred("disabled", false)
+
+    _sync_bar()
+
+# ── Публичный API (совместим со старым HealthComponent) ───────────────────
+
+func take_damage(amount: int, impulse_dir: Vector3 = Vector3.ZERO, attacker: Node = null, is_reflected: bool = false):
+    if _core != null:
+        _core.take_damage(amount, impulse_dir, attacker, is_reflected)
+
+func heal(amount: int):
+    if _core != null:
+        _core.heal(amount)
+
+func die(impulse_dir: Vector3 = Vector3.ZERO, amount: int = max_health):
+    if _core != null:
+        _core.die(impulse_dir, amount)
 
 func respawn():
-    current_health = max_health
-    hp_bar.value = current_health
-    is_dead = false
-    
-    var mesh = get_node_or_null("MeshInstance3D")
-    if mesh:
-        mesh.show()
-    floating_sprite.show()
-    
-    var col = get_node_or_null("CollisionShape3D")
-    if col:
-        col.set_deferred("disabled", false)
+    if _core != null:
+        _core.respawn()
+    _sync_bar()

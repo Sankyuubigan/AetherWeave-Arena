@@ -43,6 +43,11 @@ func _init():
 	if mode == "enemy":
 		build_enemy_scene(model_root)
 	else:
+		# Сетевой SkinRig (SPEC §В2): отдельный ЧИСТЫЙ визуальный префаб —
+		# только модель/скелет/анимации/сокеты, без CharacterBody3D и геймплея.
+		# Строим ДО player.tscn: player.tscn забирает model_root себе в дерево,
+		# а риг делаем из копии (меши/скины — общие .res, вес не растёт).
+		build_skin_rig(model_root.duplicate())
 		build_player_scene(model_root)
 	clean_old_png()
 	print("Done! Skin '%s' ready." % [skin_name])
@@ -204,6 +209,83 @@ func clean_old_png():
 			print("  CLEAN: removed " + file)
 		file = dir.get_next()
 	dir.list_dir_end()
+
+
+# ─── Сборка SkinRig (чистый визуал, SPEC §В2) ──────────────────────
+# Контракт: корень Node3D, внутри ТОЛЬКО модель + AnimationPlayer + Marker3D
+# сокеты. Никакого CharacterBody3D/CollisionShape3D/Camera3D/геймплей-скриптов —
+# иначе PlayerBuilder получит вложенное тело с дублирующимися коллайдерами.
+# Сокеты нужны сетевому слою: спавн кастов, крепление оружия, пивот камеры.
+
+func build_skin_rig(model_root: Node):
+	if model_root == null:
+		print("  WARN: SkinRig — нет модели, пропускаем")
+		return
+
+	# Скелет/анимации — до переезда модели в новый корень.
+	var skel := find_skeleton_node(model_root)
+	var fbx_ap := find_animation_player(model_root)
+	if fbx_ap and fbx_ap.get_parent():
+		fbx_ap.get_parent().remove_child(fbx_ap)
+		fbx_ap.queue_free()
+
+	var rig := Node3D.new()
+	rig.name = "PlayerSkinRig"
+
+	model_root.name = "PlayerModel"
+	if model_root.get_parent():
+		model_root.get_parent().remove_child(model_root)
+	rig.add_child(model_root)
+
+	var lib = load("res://Graphics/Animations/shared_animations.res")
+	if lib:
+		var ap := AnimationPlayer.new()
+		ap.name = "AnimationPlayer"
+		rig.add_child(ap)
+		ap.root_node = NodePath("PlayerModel")
+		ap.add_animation_library("", lib)
+		print("  SKINRIG: анимации подключены")
+	else:
+		print("  WARN: SkinRig — shared_animations.res не найден, анимаций нет")
+
+	# Сокеты (SPEC §В2): Marker3D под руками/головой. Кисти — через
+	# BoneAttachment3D (следуют за костями), остальные — прямые дети корня.
+	if skel:
+		for hand_info in [["Socket_HandR", "mixamorig_RightHand"], ["Socket_HandL", "mixamorig_LeftHand"]]:
+			var att := BoneAttachment3D.new()
+			att.name = hand_info[0]
+			att.bone_name = hand_info[1]
+			skel.add_child(att)
+			att.owner = rig
+		# Голова: кость Head, если есть.
+		if skel.find_bone("mixamorig_Head") >= 0:
+			var head_att := BoneAttachment3D.new()
+			head_att.name = "Socket_Head"
+			head_att.bone_name = "mixamorig_Head"
+			skel.add_child(head_att)
+			head_att.owner = rig
+
+	for socket_name in ["Socket_CastOrigin", "Socket_CameraPivot"]:
+		var m := Marker3D.new()
+		m.name = socket_name
+		if socket_name == "Socket_CastOrigin":
+			m.position = Vector3(0, 1.4, 0.4)
+		else:
+			m.position = Vector3(0.7, 1.5, 0)
+		rig.add_child(m)
+		m.owner = rig
+
+	set_owner_recursive(rig, rig)
+
+	var packed := PackedScene.new()
+	packed.pack(rig)
+	var rig_path := "res://Scenes/Skins/player_skin_%s.tscn" % skin_name
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://Scenes/Skins"))
+	var err := ResourceSaver.save(packed, rig_path)
+	if err != OK:
+		print("  ERROR: SkinRig не сохранён: %s" % error_string(err))
+	else:
+		print("  SKINRIG -> " + rig_path)
 
 
 # ─── Сборка player.tscn ────────────────────────────────────────────

@@ -40,13 +40,20 @@ var last_start_synced: bool = false  # для теста: старт синхр�
 
 func _ready():
     _ensure_bus()
+    bg = _make_player()
+    combat = _make_player()
+    # Dedicated server (SPEC §2.3): дорожки НЕ грузим — музыка там не звучит и
+    # зря жрёт RAM. Критерий — ФИЧА СБОРКИ (dedicated_server), а не headless-
+    # дисплей: headless-прогоны тестов музыку проверяют и должны её грузить.
+    # Плееры создаём всегда: их volume_db — контракт (duck фона Бардом).
+    if OS.has_feature("dedicated_server"):
+        set_process(false)
+        return
     # Шина Music появилась только что (автолоад AudioManager грузился раньше) —
     # применяем сохранённую громкость музыки.
     var audio = get_node_or_null("/root/AudioManager")
     if audio:
         audio.apply_music_volume()
-    bg = _make_player()
-    combat = _make_player()
     # Стрим боевого лупа грузим один раз на старте — в бою без хиккапа.
     if ResourceLoader.exists(COMBAT_TRACK):
         _combat_stream = load(COMBAT_TRACK)
@@ -61,7 +68,9 @@ func _ensure_bus() -> void:
 
 func _make_player() -> AudioStreamPlayer:
     var p := AudioStreamPlayer.new()
-    p.bus = "Music"
+    # Шина Music создаётся в _ensure_bus(); на headless её нет — Master.
+    if AudioServer.get_bus_index("Music") >= 0:
+        p.bus = "Music"
     add_child(p)
     return p
 
@@ -87,6 +96,8 @@ func _process(delta):
 func note_combat(seconds: float = COMBAT_HOLD) -> void:
     _event("combat_music")
     _combat_left = seconds
+    if combat == null or _combat_stream == null:
+        return # dedicated server: дорожек нет (см. _ready)
     if combat.playing or _combat_pending:
         return
     if _combat_stream == null:

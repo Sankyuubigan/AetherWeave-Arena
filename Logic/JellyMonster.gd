@@ -181,9 +181,10 @@ func _physics_process(delta: float) -> void:
 	# позиция на передней поверхности купола + look_at (зрачок на −Z).
 	var dome := hi.y - _live_center.y
 	var fwd := Vector3(0, 0, 1)
-	var players := get_tree().get_nodes_in_group("player")
-	if players.size() > 0 and is_instance_valid(players[0]):
-		var tf: Vector3 = (players[0] as Node3D).global_position - _live_center
+	# Мультиплеер: глаза следят за БЛИЖАЙШИМ живым игроком.
+	var nearest := TargetSelector.nearest_player(get_tree(), _live_center) as Node3D
+	if nearest != null:
+		var tf: Vector3 = nearest.global_position - _live_center
 		tf.y = 0.0
 		if tf.length_squared() > 0.001:
 			fwd = tf.normalized()
