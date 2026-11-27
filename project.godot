@@ -44,6 +44,7 @@ NetworkPerformance="*res://addons/netfox/network-performance.gd"
 NetworkManager="*res://Logic/Network/NetworkManager.gd"
 NetMenu="*res://Graphics/NetMenu.gd"
 PlayerSpawner="*res://Logic/Network/PlayerSpawner.gd"
+NetCombat="*res://Logic/Network/NetCombat.gd"
 
 [display]
 

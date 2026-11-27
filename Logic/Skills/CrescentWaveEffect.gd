@@ -43,7 +43,7 @@ func apply(caster: Node, context: Dictionary) -> void:
             flat = flat.normalized()
             if flat.dot(fwd_flat) < cos_limit:
                 continue
-        collider.take_damage(dmg, flat * 3.0)
+        _apply_hit(collider, dmg, flat * 3.0, caster)
 
     _spawn_crescent(caster, fwd_flat)
 
@@ -89,3 +89,23 @@ func _spawn_crescent(caster: Node, fwd: Vector3) -> void:
     tw.tween_property(mi, "scale", Vector3(4.0, 1.15, 3.2), 0.3).from(Vector3(0.5, 0.85, 0.5))
     tw.tween_property(mat, "albedo_color:a", 0.0, 0.32)
     tw.chain().tween_callback(mi.queue_free)
+
+## Урон идёт через сетевой слой (SPEC §Вопрос 4): в сети считает только сервер,
+## клиент рисует визуал. NetCombatAPI — class_name (не автолоад), поэтому
+## компилируется и в check_parse.
+static func _apply_hit(target: Node, amount: int, impulse: Vector3, caster: Node) -> void:
+    if target == null or not is_instance_valid(target):
+        return
+    if not NetCombatAPI.damage_enabled():
+        return
+    var nc := _net_combat()
+    if nc != null and nc.has_method("apply_damage"):
+        nc.apply_damage(target, amount, impulse, caster)
+    elif target.has_method("take_damage"):
+        target.take_damage(amount, impulse)
+
+static func _net_combat() -> Node:
+    var tree := Engine.get_main_loop() as SceneTree
+    if tree == null:
+        return null
+    return tree.root.get_node_or_null("NetCombat")

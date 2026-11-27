@@ -280,6 +280,17 @@ func _spawn_for_peer(peer_id: int, slot: int) -> void:
 	_players[peer_id] = player
 	print("[Spawner] пир %d → %s (%s)" % [peer_id, player.name,
 			"локальный" if peer_id == multiplayer.get_unique_id() else "марионетка"])
+	# Боевка: сервер должен знать, какие скиллы открыты у клиента, иначе его
+	# касты отклоняются как «не изучен» (копия персонажа — свежий player.tscn).
+	if NetRole.is_server():
+		var nc = get_node_or_null("/root/NetCombat")
+		if nc != null and nc.has_method("on_puppet_spawned"):
+			nc.on_puppet_spawned(peer_id)
+	elif peer_id == multiplayer.get_unique_id():
+		var nc2 = get_node_or_null("/root/NetCombat")
+		if nc2 != null and nc2.has_method("send_loadout"):
+			# Кадр задержки: _ready() персонажа ещё заполняет unlocked_skills.
+			nc2.call_deferred("send_loadout")
 
 func _despawn(peer_id: int) -> void:
 	var p = _players.get(peer_id)
@@ -289,6 +300,9 @@ func _despawn(peer_id: int) -> void:
 	# Иначе ретрансляция продолжала бы слать состояние ушедшего пира
 	# (персонажа уже нет, а запись осталась — данные-зомби).
 	_client_state.erase(peer_id)
+	var nc = get_node_or_null("/root/NetCombat")
+	if nc != null and nc.has_method("forget_peer"):
+		nc.forget_peer(peer_id)
 
 ## Встроенный в арену Player (из .tscn) в сети не нужен: игроков создаёт
 ## спавнер. Иначе на арене окажется лишний неуправляемый персонаж.

@@ -54,7 +54,7 @@ func apply(caster: Node, context: Dictionary) -> void:
             var c3d := collider as Node3D
             if c3d:
                 from_blast = (c3d.global_position - target_pos) * kb
-            collider.take_damage(dmg, from_blast)
+            _apply_hit(collider, dmg, from_blast, caster)
 
 ## Кольцо ударной волны: ищем поверхность под точкой (прицел мог быть на
 ## стене — тогда кольцо ляжет на неё), диаметр = 2 * radius AoE.
@@ -78,3 +78,23 @@ func _spawn_shockwave(caster: Node, target_pos: Vector3) -> void:
     decal.configure(frames, 12.0, 1.6, radius * 2.0)
     scene.add_child(decal)
     decal.place(pos, normal)
+
+## Урон идёт через сетевой слой (SPEC §Вопрос 4): в сети считает только сервер,
+## клиент рисует визуал. NetCombatAPI — class_name (не автолоад), поэтому
+## компилируется и в check_parse.
+static func _apply_hit(target: Node, amount: int, impulse: Vector3, caster: Node) -> void:
+    if target == null or not is_instance_valid(target):
+        return
+    if not NetCombatAPI.damage_enabled():
+        return
+    var nc := _net_combat()
+    if nc != null and nc.has_method("apply_damage"):
+        nc.apply_damage(target, amount, impulse, caster)
+    elif target.has_method("take_damage"):
+        target.take_damage(amount, impulse)
+
+static func _net_combat() -> Node:
+    var tree := Engine.get_main_loop() as SceneTree
+    if tree == null:
+        return null
+    return tree.root.get_node_or_null("NetCombat")

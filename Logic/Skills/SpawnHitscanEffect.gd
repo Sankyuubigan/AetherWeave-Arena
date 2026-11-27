@@ -46,7 +46,7 @@ func apply(caster: Node, context: Dictionary) -> void:
     var target_node: Node = context.get("target_node")
 
     if target_node and target_node.has_method("take_damage"):
-        target_node.take_damage(damage, end - start)
+        _apply_hit(target_node, damage, end - start, caster)
 
     _spawn_beam(parent, start, end)
     _spawn_impact(parent, end, normal)
@@ -127,3 +127,23 @@ func _glow_material(color: Color) -> StandardMaterial3D:
     material.emission = color
     material.emission_energy_multiplier = 2.5
     return material
+
+## Урон идёт через сетевой слой (SPEC §Вопрос 4): в сети считает только сервер,
+## клиент рисует визуал. NetCombatAPI — class_name (не автолоад), поэтому
+## компилируется и в check_parse.
+static func _apply_hit(target: Node, amount: int, impulse: Vector3, caster: Node) -> void:
+    if target == null or not is_instance_valid(target):
+        return
+    if not NetCombatAPI.damage_enabled():
+        return
+    var nc := _net_combat()
+    if nc != null and nc.has_method("apply_damage"):
+        nc.apply_damage(target, amount, impulse, caster)
+    elif target.has_method("take_damage"):
+        target.take_damage(amount, impulse)
+
+static func _net_combat() -> Node:
+    var tree := Engine.get_main_loop() as SceneTree
+    if tree == null:
+        return null
+    return tree.root.get_node_or_null("NetCombat")

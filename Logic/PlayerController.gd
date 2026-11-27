@@ -288,13 +288,34 @@ func update_hud():
 var is_friendly: bool = true
 
 func heal(amount: int):
+    # СЕТЬ: лечение — тоже HP, его считает сервер. Клиент ждёт apply_net_hp,
+    # иначе сердечко лечило бы дважды (локально + серверный HP-пакет).
+    if not NetCombatAPI.damage_enabled():
+        return
     player_hp = mini(MAX_HP, player_hp + amount)
     update_hud()
+    # Сервер: разослать вылеченный HP (иначе клиент остался бы с дырой в HP).
+    if not NetRole.is_offline():
+        var nc = get_node_or_null("/root/NetCombat")
+        if nc != null and nc.has_method("broadcast_hp"):
+            nc.broadcast_hp(self)
+
+## Сетевой контракт урона (NetCombat.apply_damage): у ИГРОКА второй параметр —
+## атакующий, у врагов — импульс. Единый вызов из эффектов не может угадывать
+## сигнатуру, поэтому игрок объявляет себя явно. Импульс игроку не нужен:
+## рэгдолл всегда активируется фиксированным толчком вверх.
+func take_combat_hit(amount: int, _impulse: Vector3, attacker: Node = null) -> void:
+    take_damage(amount, attacker)
 
 ## Урон игроку (ад, 19.11.26): враги наносят % от MAX_HP (5% ближники, 2% дальники).
 ## Смерть в аду → респавн на обычной арене, где манекены (верб. юзера).
 func take_damage(amount: int, attacker: Node = null):
     if is_dying:
+        return
+    # СЕТЬ (SPEC §Вопрос 4): HP считает только сервер. На клиенте локальный
+    # урон не применяем — иначе своё попадание сработало бы дважды (локально +
+    # на сервере) и HP разъехался бы. Клиент ждёт apply_net_hp() с сервера.
+    if not NetCombatAPI.damage_enabled():
         return
     # Q16 Шаг 6: купол «Потока Гармонии» перехватывает урон в Потоке
     # (полное поглощение + Нота-Рикошет). Вне Потока — урон как обычно.
@@ -310,6 +331,11 @@ func take_damage(amount: int, attacker: Node = null):
         return
     player_hp = max(0, player_hp - amount)
     update_hud()
+    # Сервер: разослать новый HP всем (включая себя — единый путь обновления).
+    if not NetRole.is_offline():
+        var nc = get_node_or_null("/root/NetCombat")
+        if nc != null and nc.has_method("broadcast_hp"):
+            nc.broadcast_hp(self)
     var md = get_node_or_null("/root/MusicDirector")
     if md:
         md.note_combat()
@@ -326,6 +352,10 @@ func take_damage(amount: int, attacker: Node = null):
         var col = get_node_or_null("CollisionShape3D")
         if col:
             col.set_deferred("disabled", true)
+        # В сети сменой сцены управляет серверное событие: у каждого клиента
+        # своя сцена, локальный change_scene разорвал бы матч у одного игрока.
+        if not NetRole.is_offline():
+            return
         await get_tree().create_timer(2.5).timeout
         get_tree().change_scene_to_file("res://Scenes/MainArena.tscn")
 
@@ -341,6 +371,38 @@ func use_skill(skill_id: String):
         
     if spell_caster and spell_caster.has_method("cast_skill"):
         spell_caster.cast_skill(skill_id)
+        # Клиент: попросить сервер выполнить каст по-настоящему. Локально
+        # анимация уже играет (предсказание), но урон посчитает сервер —
+        # иначе один удар применился бы дважды и HP разъехался бы.
+        if not NetRole.is_offline() and not NetRole.is_server():
+            var nc = get_node_or_null("/root/NetCombat")
+            if nc != null and nc.has_method("request_cast"):
+                var aim := global_position + Vector3(0, 1.2, 0) - global_transform.basis.z * 10.0
+                nc.request_cast(skill_id, aim, -global_transform.basis.z)
+
+## HP с сервера (сетевой авторитет): клиент НЕ считает урон сам, а принимает
+## присланное значение. Иначе локальные попадания расходились бы с сервером.
+func apply_net_hp(hp: int, max_hp: int) -> void:
+    if hp < 0:
+        return
+    player_hp = clampi(hp, 0, max_hp if max_hp > 0 else MAX_HP)
+    update_hud()
+    # Смерть от серверного HP: рэгдолл играем ЛОКАЛЬНО (SPEC: не синхронизируем
+    # кости). Сцену не меняем — этим управляет серверное событие смерти.
+    if player_hp <= 0 and not is_dying:
+        _net_die()
+
+## Локальная визуальная смерть по серверному HP.
+func _net_die() -> void:
+    is_dying = true
+    var rag = get_node_or_null("Ragdoll")
+    if rag and rag.has_method("activate"):
+        rag.activate(MAX_HP, Vector3(0, 1, 0))
+    if graphics_wrapper:
+        graphics_wrapper.hide()
+    var col = get_node_or_null("CollisionShape3D")
+    if col:
+        col.set_deferred("disabled", true)
 
 func unlearn_cleanup(skill_id: String):
     var action_bar = get_node_or_null("ActionBar")

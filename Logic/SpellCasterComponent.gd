@@ -354,8 +354,33 @@ func _groove_judge(player: Node, skill_id: String, context: Dictionary) -> void:
 ## отменён (requires_target не выполнен / нет камеры). Инста вызывает один
 ## раз; канал — повторно в момент КОНЦА каста, чтобы метеор и гром ложились
 ## по месту прицела в момент выброса (запрос юзера 17.11.26).
+##
+## СЕТЬ (SPEC §Вопрос 4): на сервере у копии клиента КАМЕРЫ НЕТ (её создаёт
+## только local_control). Раньше здесь стоял `return {}` — то есть каст клиента
+## на сервере отменялся ЦЕЛИКОМ. Теперь прицел клиента приходит в
+## `net_aim_point`/`net_aim_dir` (см. NetCombat._rpc_cast_request) и имеет
+## приоритет: стреляет туда, куда игрок реально смотрел у себя.
+var _net_aim_point: Vector3 = Vector3.ZERO
+var _net_aim_dir: Vector3 = Vector3.ZERO
+var _net_aim_set: bool = false
+
+## Сервер: задать прицел, присланный клиентом, для его копии персонажа.
+## Живёт до следующего каста (один каст = один прицел).
+func set_net_aim(point: Vector3, dir: Vector3) -> void:
+	_net_aim_point = point
+	_net_aim_dir = dir.normalized() if dir.length() > 0.001 else dir
+	_net_aim_set = true
+
 func _aim_context(player: Node, skill_id: String, skill, hand: String) -> Dictionary:
 	var camera = player.get_node_or_null("SpringArm3D/Camera3D")
+
+	# СЕТЕВОЙ ПРИЦЕЛ: пришёл от клиента-владельца. Камеры у серверной копии
+	# нет, поэтому без этой ветки любой каст клиента умирал бы здесь.
+	if _net_aim_set:
+		_net_aim_set = false
+		return _aim_context_from_point(player, skill_id, skill, hand,
+				_net_aim_point, _net_aim_dir, false)
+
 	if not camera:
 		return {}
 
@@ -381,36 +406,92 @@ func _aim_context(player: Node, skill_id: String, skill, hand: String) -> Dictio
 			target_point += hit_normal * 1.0
 
 	if skill.requires_target:
-		var valid_target = false
-		# AIM ASSIST (Q29): сначала ПОМЕЧЕННАЯ ассистом цель — наведение рядом
-		# с целью (угол от F2-ползунка), помеченная честно получает каст.
-		# Точное попадание прицела (рейкаст) — валидация ниже по-старому.
-		var assist = player.get_node_or_null("AimAssist")
-		var marked = assist.get_marked(skill.target_type) if assist else null
-		if marked:
-			target_node = marked
-			target_point = marked.global_position + Vector3(0, 1.0, 0)
-			hit_normal = Vector3.UP
-			valid_target = true
-		elif target_node:
-			var is_target_friendly = target_node.get("is_friendly") if "is_friendly" in target_node else false
-			# Дружественность ОТНОСИТЕЛЬНА к кастеру: enemy-скилл не бьёт только
-			# «своих» (и кастер friendly, и цель friendly). Регресс Q35 (19.11.26,
-			# репорт юзера «боты меня не трогают, только друг друга»): после
-			# добавления is_friendly ИГРОКУ (сердечки) боты и мобы ада теряли
-			# валидацию enemy-цели в игроке — casts в игрока молча отменялись.
-			var caster_friendly: bool = player.get("is_friendly") == true
-
-			if skill.target_type == "friendly" and is_target_friendly and target_node.has_method("heal"):
-				valid_target = true
-			elif skill.target_type == "enemy" and target_node.has_method("take_damage") \
-					and not (caster_friendly and is_target_friendly):
-				valid_target = true
-
-		if not valid_target:
+		var v := _validate_target(player, skill, target_node, target_point, hit_normal)
+		if v.is_empty():
 			print("Умение " + skill.skill_name + " требует правильную цель в прицеле!")
 			return {}
+		target_node = v["target_node"]
+		target_point = v["target_pos"]
+		hit_normal = v["hit_normal"]
 
+	return _build_context(player, target_point, hit_normal, target_node,
+			cam_pos, forward, hand)
+
+## Сетевой прицел: у серверной копии клиента камеры нет. Цель ищем рейкастом
+## ОТ КАСТЕРА вдоль присланного направления — так же честно, как локальный
+## рейкаст от камеры, только источник луча другой.
+func _aim_context_from_point(player: Node, skill_id: String, skill, hand: String,
+		point: Vector3, dir: Vector3, _unused: bool) -> Dictionary:
+	var origin: Vector3 = player.global_position + Vector3(0, 1.2, 0)
+	var ray_dir := dir
+	if ray_dir.length() < 0.001:
+		ray_dir = origin.direction_to(point)
+	if ray_dir.length() < 0.001:
+		ray_dir = -player.global_transform.basis.z
+	var end_pos := origin + ray_dir * maxf(float(skill.max_range), 30.0)
+
+	var target_point := point
+	var hit_normal := Vector3.UP
+	var target_node = null
+
+	var space: PhysicsDirectSpaceState3D = player.get_world_3d().direct_space_state
+	if space != null:
+		var q := PhysicsRayQueryParameters3D.create(origin, end_pos)
+		q.exclude = [player.get_rid()]
+		var res = space.intersect_ray(q)
+		if res and res.has("position"):
+			target_point = res.position
+			hit_normal = res.normal
+			target_node = res.collider
+			if skill_id == "teleport":
+				target_point += hit_normal * 1.0
+
+	if skill.requires_target:
+		var v := _validate_target(player, skill, target_node, target_point, hit_normal)
+		if v.is_empty():
+			print("Умение " + skill.skill_name + " требует правильную цель в прицеле!")
+			return {}
+		target_node = v["target_node"]
+		target_point = v["target_pos"]
+		hit_normal = v["hit_normal"]
+
+	return _build_context(player, target_point, hit_normal, target_node,
+			origin, ray_dir, hand)
+
+## Общая валидация цели (локальный и сетевой путь — ОДНА логика, иначе
+## правила боя разъезжаются между хостом и клиентом).
+## Возвращает {} при провале, иначе target_node/target_pos/hit_normal.
+func _validate_target(player: Node, skill, target_node, target_point: Vector3,
+		hit_normal: Vector3) -> Dictionary:
+	# AIM ASSIST (Q29): сначала ПОМЕЧЕННАЯ ассистом цель — наведение рядом
+	# с целью (угол от F2-ползунка), помеченная честно получает каст.
+	# Точное попадание прицела (рейкаст) — валидация ниже по-старому.
+	var assist = player.get_node_or_null("AimAssist")
+	var marked = assist.get_marked(skill.target_type) if assist else null
+	if marked:
+		return {
+			"target_node": marked,
+			"target_pos": marked.global_position + Vector3(0, 1.0, 0),
+			"hit_normal": Vector3.UP,
+		}
+	if target_node == null:
+		return {}
+	var is_target_friendly = target_node.get("is_friendly") if "is_friendly" in target_node else false
+	# Дружественность ОТНОСИТЕЛЬНА к кастеру: enemy-скилл не бьёт только
+	# «своих» (и кастер friendly, и цель friendly). Регресс Q35 (19.11.26,
+	# репорт юзера «боты меня не трогают, только друг друга»): после
+	# добавления is_friendly ИГРОКУ (сердечки) боты и мобы ада теряли
+	# валидацию enemy-цели в игроке — casts в игрока молча отменялись.
+	var caster_friendly: bool = player.get("is_friendly") == true
+	if skill.target_type == "friendly" and is_target_friendly and target_node.has_method("heal"):
+		return {"target_node": target_node, "target_pos": target_point, "hit_normal": hit_normal}
+	if skill.target_type == "enemy" and target_node.has_method("take_damage") \
+			and not (caster_friendly and is_target_friendly):
+		return {"target_node": target_node, "target_pos": target_point, "hit_normal": hit_normal}
+	return {}
+
+func _build_context(player: Node, target_point: Vector3, hit_normal: Vector3,
+		target_node, cam_pos: Vector3, forward: Vector3, hand: String) -> Dictionary:
 	return {
 		"target_pos": target_point,
 		"hit_normal": hit_normal,
