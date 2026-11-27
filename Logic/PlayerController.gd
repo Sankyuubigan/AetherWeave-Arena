@@ -38,6 +38,13 @@ var net_peer_id: int = 0
 var net_target_position: Vector3 = Vector3.ZERO
 var net_target_yaw: float = 0.0
 var net_has_target: bool = false
+## Скорость марионетки, какой её видит сервер (x/z — горизонталь, y — вертикаль),
+## и стоит ли она на земле. Нужны АНИМАЦИИ: PlayerAnimationComponent выбирает
+## Idle/Run/Jump/Falling по parent.velocity и parent.is_on_floor(), а
+## _apply_net_target velocity обнуляет — без этих двух полей чужой игрок
+## «скользил» статуей в Idle, даже когда бежал или падал.
+var net_velocity: Vector3 = Vector3.ZERO
+var net_on_floor: bool = true
 ## Скорость подтягивания марионетки к серверной цели (1/с). 18 ≈ 55 мс до 63%.
 const NET_INTERP_SPEED := 18.0
 ## Pitch камеры — СКАЛЯР (SSOT). Читать его обратно из базиса пивота нельзя:
@@ -234,9 +241,13 @@ func set_net_peer_id(peer_id: int) -> void:
 
 ## Цель марионетки от сервера (20 Гц). Экстраполяции нет: снапшоты идут
 ## чаще, чем заметен шаг, а интерполяция сглаживает дрожание.
-func set_net_target(pos: Vector3, yaw: float) -> void:
+## vel/on_floor — для анимации: аниматор читает velocity и is_on_floor.
+func set_net_target(pos: Vector3, yaw: float, vel: Vector3 = Vector3.ZERO,
+        on_floor: bool = true) -> void:
     net_target_position = pos
     net_target_yaw = yaw
+    net_velocity = vel
+    net_on_floor = on_floor
     net_has_target = true
 
 ## Плавно подтянуть марионетку к серверной цели.
@@ -246,7 +257,18 @@ func _apply_net_target(delta: float) -> void:
     var weight: float = clampf(delta * NET_INTERP_SPEED, 0.0, 1.0)
     global_position = global_position.lerp(net_target_position, weight)
     rotation.y = lerp_angle(rotation.y, net_target_yaw, weight)
-    velocity = Vector3.ZERO
+    # НЕ обнуляем velocity: по нему PlayerAnimationComponent выбирает
+    # Idle/Run/Jump/Falling. Подставляем серверную скорость — анимация
+    # марионетки тогда совпадает с тем, что делает настоящий игрок.
+    velocity = net_velocity
+
+## «Стою на земле» для АНИМАЦИИ. У локального персонажа — честный
+## is_on_floor() (его обновляет move_and_slide). У марионетки move_and_slide
+## не зовётся вовсе, поэтому is_on_floor() застыл бы на значении с момента
+## спавна, и аниматор считал бы её вечно падающей → Falling вместо Idle/Run.
+## Аниматор обязан спрашивать ЭТОТ метод, а не is_on_floor() напрямую.
+func is_grounded() -> bool:
+    return is_on_floor() if local_control else net_on_floor
 
 func setup_hud():
     # HUD — Presentation-слой (Logic/Player/PlayerHud.gd): серверу ProgressBar

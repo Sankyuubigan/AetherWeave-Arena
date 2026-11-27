@@ -16,9 +16,20 @@ extends Node
 const PLAYER_SCENE := "res://Scenes/player.tscn"
 const SPAWN_GROUP := "net_spawned_players"
 const BUILTIN_PLAYER_NAME := "Player"
+## id хоста в ENet (он же единственный серверный пир).
+const SERVER_PEER_ID := 1
+## Свой peer_id, запомненный пока соединение живо. После разрыва
+## get_unique_id() отдаёт 1 (серверный id), и «не я» превращается в «удалить
+## себя» — клиент терял собственного персонажа при выходе хоста.
+var _local_peer_id: int = 0
 
 var _players: Dictionary = {}  # peer_id -> Node
 var _roster: Array[int] = []
+## Сырое состояние, присланное КЛИЕНТАМИ (peer_id -> [pos, yaw, vel, on_floor]).
+## Сервер не берёт позицию из своей копии персонажа клиента: та плавно
+## интерполируется, и рассылка её обратно давала бы двойное сглаживание
+## (клиент видел бы свой же путь, прошедший через фильтр). Ретранслируем как есть.
+var _client_state: Dictionary = {}
 ## Снапшоты позиций 20 Гц (Фаза 1). Rollback-реконсиляция — Фаза 2.
 var _snapshot_accum: float = 0.0
 const SNAPSHOT_HZ := 20.0
@@ -44,28 +55,71 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	var nm := _net()
-	if not NetRole.is_server() or nm == null or not nm.is_networked():
+	if nm == null or not nm.is_networked():
 		return
+	# Пока сеть жива — помним, кто мы. После разрыва get_unique_id() уже
+	# бесполезен (см. _local_peer_id).
+	_local_peer_id = multiplayer.get_unique_id()
 	_snapshot_accum += delta
 	var period := 1.0 / SNAPSHOT_HZ
 	if _snapshot_accum < period:
 		return
 	_snapshot_accum = 0.0
-	_broadcast_snapshots()
+	if NetRole.is_server():
+		_broadcast_snapshots()
+	else:
+		_send_own_state()
 
-## Сервер: собрать позиции всех игроков и разослать одним пакетом.
+## Клиент → сервер: своё состояние 20 Гц.
+## Без этого хост НИКОГДА не видел, где находится клиент: снапшоты шли только
+## сервер→клиент, и копия клиента на сервере застывала на точке спавна.
+func _send_own_state() -> void:
+	var me = get_local_player()
+	if me == null or not is_instance_valid(me):
+		return
+	var on_floor: bool = me.is_grounded() if me.has_method("is_grounded") else me.is_on_floor()
+	_rpc_client_state.rpc(me.global_position, me.rotation.y, me.velocity, on_floor)
+
+## Сервер: собрать состояние всех игроков и разослать одним пакетом.
+## Формат записи: [position, yaw, velocity, on_floor].
+## velocity/on_floor — для анимации марионетки: без них чужой игрок скользил
+## статуей в Idle (аниматор читает скорость и «на земле ли»).
 func _broadcast_snapshots() -> void:
 	if multiplayer.get_peers().is_empty():
 		return
 	var data := {}
 	for id in _players.keys():
-		var p = _players[id]
-		if not is_instance_valid(p):
-			continue
-		data[id] = [p.global_position, p.rotation.y]
+		if id == SERVER_PEER_ID:
+			var p = _players[id]
+			if not is_instance_valid(p):
+				continue
+			data[id] = [p.global_position, p.rotation.y, p.velocity,
+					p.is_grounded() if p.has_method("is_grounded") else p.is_on_floor()]
+		elif _client_state.has(id):
+			data[id] = _client_state[id]
 	if data.is_empty():
 		return
 	_rpc_snapshot.rpc(data)
+
+## Клиент → сервер: свой собственный персонаж (20 Гц).
+## any_peer обязателен (клиент — не authority); личность берём из
+## get_remote_sender_id(), а не из полезной нагрузки — иначе любой пир мог бы
+## двигать чужого персонажа.
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _rpc_client_state(pos: Vector3, yaw: float, vel: Vector3, on_floor: bool) -> void:
+	if not NetRole.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender == 0 or sender == SERVER_PEER_ID:
+		return
+	if not _players.has(sender):
+		return
+	_client_state[sender] = [pos, yaw, vel, on_floor]
+	# Локальная копия на сервере тоже должна двигаться — иначе хосту
+	# показывать нечего, а коллизии/таргетинг считались бы по точке спавна.
+	var p = _players.get(sender)
+	if p != null and is_instance_valid(p) and p.has_method("set_net_target"):
+		p.set_net_target(pos, yaw, vel, on_floor)
 
 @rpc("authority", "call_remote", "unreliable_ordered")
 func _rpc_snapshot(data: Dictionary) -> void:
@@ -81,7 +135,11 @@ func _rpc_snapshot(data: Dictionary) -> void:
 			continue
 		var arr = data[key]
 		if p.has_method("set_net_target"):
-			p.set_net_target(arr[0], float(arr[1]))
+			# Старый формат (2 поля) тоже принимаем: сервер и клиент могут
+			# быть разных версий при частичном обновлении билдов.
+			var vel: Vector3 = arr[2] if arr.size() > 2 else Vector3.ZERO
+			var on_floor: bool = bool(arr[3]) if arr.size() > 3 else true
+			p.set_net_target(arr[0], float(arr[1]), vel, on_floor)
 
 ## ── Публичное ──────────────────────────────────────────────────────────────
 
@@ -98,7 +156,15 @@ func get_all_players() -> Array:
 	return out
 
 func get_local_player() -> Node:
-	return get_player(multiplayer.get_unique_id())
+	return get_player(_my_id())
+
+## Кто «я». Пока соединение живо — get_unique_id(). После разрыва он отдаёт
+## серверный id (1), и поиск «своего» персонажа промахивался: игрок жив, но
+## get_local_player() возвращал null (ловилось гейтом репликации).
+func _my_id() -> int:
+	if _local_peer_id != 0:
+		return _local_peer_id
+	return multiplayer.get_unique_id()
 
 func get_roster() -> Array[int]:
 	return _roster.duplicate()
@@ -106,6 +172,7 @@ func get_roster() -> Array[int]:
 ## ── Серверная часть ────────────────────────────────────────────────────────
 
 func _on_server_started(_port: int) -> void:
+	_local_peer_id = SERVER_PEER_ID
 	_rebuild_roster()
 
 func _on_peer_joined(peer_id: int) -> void:
@@ -136,14 +203,22 @@ func _rebuild_roster() -> void:
 
 ## ── Клиентская часть ───────────────────────────────────────────────────────
 
-func _on_joined_server(_my_id: int) -> void:
+func _on_joined_server(my_id: int) -> void:
 	# Клиент ничего не создаёт сам: ждёт roster от сервера.
+	_local_peer_id = my_id
 	print("[Spawner] подключились, ждём roster от сервера")
 
 func _on_server_disconnected() -> void:
 	# Сервер ушёл — чистим марионеток, локальный остаётся играть один.
+	# ВАЖНО: identity берём ДО сброса пира. NetworkManager обнуляет
+	# multiplayer_peer в этом же сигнале, после чего get_unique_id() отдаёт 1
+	# (серверный id), и «не я» превращалось в «удалить себя»: клиент терял
+	# собственного персонажа при выходе хоста.
+	var my_id := _local_peer_id
+	if my_id == 0:
+		my_id = multiplayer.get_unique_id()
 	for id in _players.keys():
-		if id != multiplayer.get_unique_id():
+		if int(id) != my_id:
 			_despawn(id)
 	_roster.clear()
 
@@ -211,6 +286,9 @@ func _despawn(peer_id: int) -> void:
 	if p != null and is_instance_valid(p):
 		p.queue_free()
 	_players.erase(peer_id)
+	# Иначе ретрансляция продолжала бы слать состояние ушедшего пира
+	# (персонажа уже нет, а запись осталась — данные-зомби).
+	_client_state.erase(peer_id)
 
 ## Встроенный в арену Player (из .tscn) в сети не нужен: игроков создаёт
 ## спавнер. Иначе на арене окажется лишний неуправляемый персонаж.

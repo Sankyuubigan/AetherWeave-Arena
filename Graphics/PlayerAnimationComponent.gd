@@ -98,6 +98,15 @@ func is_channeling() -> bool:
 func loco_state() -> String:
     return _state
 
+## «Стоит на земле» с точки зрения АНИМАЦИИ. У сетевой марионетки
+## move_and_slide не вызывается, поэтому её is_on_floor() заморожен — она
+## спрашивает серверное значение через PlayerController.is_grounded().
+## Локальный персонаж отвечает честным is_on_floor().
+func _grounded(parent: Node) -> bool:
+    if parent.has_method("is_grounded"):
+        return bool(parent.is_grounded())
+    return parent.is_on_floor()
+
 func _ready():
     anim_player = get_parent().get_node("GraphicsWrapper/AnimationPlayer")
     if not anim_player:
@@ -291,7 +300,7 @@ func play_cast_anim(anim_name: String, speed: float = 1.0) -> void:
     var hs := 0.0
     if parent is CharacterBody3D:
         hs = Vector2(parent.velocity.x, parent.velocity.z).length()
-        if hs < 0.2 and parent.is_on_floor():
+        if hs < 0.2 and _grounded(parent):
             _cast_layer.play_full_body(anim_name, speed)
             return
     _cast_layer.play_cast_anim(anim_name, speed)
@@ -348,7 +357,7 @@ func _process(delta):
 
     var parent = get_parent()
     var speed = Vector2(parent.velocity.x, parent.velocity.z).length()
-    var in_air = not parent.is_on_floor()
+    var in_air = not _grounded(parent)
     var was_state := _state
 
     # Ресинк намерения: AUTO+AT_END уводит узел дерева без кода. Пока фейд
