@@ -115,6 +115,20 @@ def main():
     store.remove(first["id"])
     ck([x["title"] for x in store.load()["items"]] == ["Пункт B"], "remove удаляет пункт")
 
+    # --- формат тела (§2.1): проверки функции и lint
+    ok_body = "**Сделано:** поправил шаг.\n\n**Проверить:**\n- нажми W — должен прыгнуть"
+    ck(store.body_problems(ok_body, "check") == [], "правильное тело check — без замечаний")
+    ck(store.body_problems("просто текст", "check"), "тело без меток — замечания есть")
+    ck(any("техношум" in p for p in store.body_problems(
+        ok_body + " гейт PASS", "check")), "гейт/PASS в теле — ловится как техношум")
+    ck(any("техношум" in p for p in store.body_problems(
+        ok_body + " res://Logic/Foo.gd", "check")), "путь к файлу в теле — ловится")
+    dec_body = "**Нужно от тебя:** выбрать вариант.\n\n**Что задерживает:** старт работы."
+    ck(store.body_problems(dec_body, "decision") == [], "правильное тело decision — ок")
+    ck(store.body_problems(dec_body, "check"), "тело decision под видом check — замечания")
+    ck(any("длинно" in p for p in store.body_problems(
+        ok_body + "x" * 700, "check")), "слишком длинное тело — ловится")
+
     # --- CLI через subprocess (python -I: папка скрипта не в sys.path — проверяем, что работает)
     # Чистый лист: store-секция оставила «Пункт B», для CLI нужен предсказуемый счётчик.
     os.unlink(path)
@@ -136,6 +150,16 @@ def main():
     ck(r.returncode == 1 and "ОШИБКА" in r.stderr, "CLI remove неизвестного → EXIT 1")
     r = run_cli("prune", env=env)
     ck(r.returncode == 0 and store.load()["items"] == [], "CLI prune очистил")
+
+    # --- CLI lint: чистое тело → EXIT 0, каша → EXIT 1
+    r = run_cli("add", "--title", "Чистый", "--body", ok_body, env=env)
+    ck(r.returncode == 0 and "ФОРМАТ" not in r.stderr, "CLI add с правильным телом — без ругани")
+    r = run_cli("lint", env=env)
+    ck(r.returncode == 0 and "ФОРМАТ: OK" in r.stdout, "CLI lint: чисто → EXIT 0")
+    r = run_cli("add", "--title", "Каша", "--body", "текст гейт PASS", env=env)
+    ck("ФОРМАТ" in r.stderr, "CLI add с кашей — предупреждение в stderr")
+    r = run_cli("lint", env=env)
+    ck(r.returncode == 1 and "НАРУШЕНИЯ" in r.stdout, "CLI lint: каша → EXIT 1")
 
     # --- битый файл: честная ошибка, не падение трейсбеком
     with open(path, "w", encoding="utf-8") as f:

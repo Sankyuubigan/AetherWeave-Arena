@@ -9,6 +9,7 @@
   python -I admin/checklist_cli.py done <id|префикс>... [--all]
   python -I admin/checklist_cli.py remove <id|префикс>...
   python -I admin/checklist_cli.py prune
+  python -I admin/checklist_cli.py lint            # формат тел по §2.1 (EXIT 1 = нарушения)
 
 Коды выхода: 0 = ок, 1 = ошибка (текст в stderr).
 """
@@ -50,7 +51,29 @@ def cmd_add(a) -> int:
     date = a.date if a.date is not None else datetime.now().strftime("%d.%m.%y")
     it = store.add(a.title, body=body, kind=a.kind, date=date)
     print("OK %s — %s" % (it["id"], it["title"]))
+    # Формат §2.1 не блокирует (данные важнее), но агент должен увидеть нарушение.
+    probs = store.body_problems(body, a.kind)
+    if probs:
+        print("ФОРМАТ (docs/checklist.md §2.1) — исправь тело:", file=sys.stderr)
+        for p in probs:
+            print("  - %s" % p, file=sys.stderr)
     return 0
+
+
+def cmd_lint(a) -> int:
+    """Проверка формата всех тел: EXIT 1, если хоть одно не по §2.1."""
+    data = store.load()
+    bad = 0
+    for it in data["items"]:
+        probs = store.body_problems(it["body"], it["kind"])
+        if probs:
+            bad += 1
+            print("  %s  %s" % (it["id"], it["title"][:70]))
+            for p in probs:
+                print("      - %s" % p)
+    print("ФОРМАТ: %s (плохих тел: %d из %d)"
+          % ("OK" if not bad else "НАРУШЕНИЯ", bad, len(data["items"])))
+    return 0 if not bad else 1
 
 
 def cmd_list(a) -> int:
@@ -118,6 +141,9 @@ def main(argv=None) -> int:
 
     pp = sub.add_parser("prune", help="удалить все отмеченные")
     pp.set_defaults(fn=cmd_prune)
+
+    pli = sub.add_parser("lint", help="проверить формат тел (§2.1)")
+    pli.set_defaults(fn=cmd_lint)
 
     a = p.parse_args(argv)
     try:

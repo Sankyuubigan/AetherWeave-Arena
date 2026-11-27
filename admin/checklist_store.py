@@ -14,6 +14,7 @@
 """
 import json
 import os
+import re
 import tempfile
 import threading
 from datetime import datetime
@@ -25,6 +26,22 @@ KINDS = ("check", "decision")
 STATUSES = ("pending", "done")
 TITLE_MAX = 200
 DATE_MAX = 12
+BODY_MAX = 600
+
+# Формат тела — ССОТ docs/checklist.md §2.1. Юзер читает карточку, чтобы проверять
+# игру; техношум (гейты, пути, коммиты) делает её нечитаемой.
+FORMAT_MARKERS = {
+    "check": ("**Сделано:**", "**Проверить:**"),
+    "decision": ("**Нужно от тебя:**", "**Что задерживает:**"),
+}
+_BODY_NOISE = (
+    (r"\b(PASS|FAIL|WARN)\b", "результат гейта (PASS/FAIL/WARN)"),
+    (r"\bгейт", "упоминание гейта"),
+    (r"res://|\b[\w/\\-]+\.(gd|tscn|py|json|res|webp|gltf|fbx)\b", "путь/имя файла проекта"),
+    (r"handoff", "ссылка на handoff"),
+    (r"\b[0-9a-f]{7,40}\b", "хеш коммита"),
+    (r"\bкоммит", "упоминание коммита"),
+)
 
 _lock = threading.Lock()
 
@@ -141,6 +158,28 @@ def counts(data: dict = None) -> dict:
     d = load() if data is None else data
     pend = sum(1 for it in d["items"] if it["status"] == "pending")
     return {"pending": pend, "done": len(d["items"]) - pend}
+
+
+def body_problems(body: str, kind: str = "check") -> list:
+    """Нарушения формата тела (§2.1). Пустой список = тело читаемое.
+
+    Не блокирует запись (данные важнее формы), но CLI ругается при add и
+    команда `lint` возвращает EXIT 1 — чтобы формат не расползался.
+    """
+    text = str(body or "")
+    if not text.strip():
+        return ["пустое тело: не видно, что сделано и что проверять"]
+    probs = []
+    for marker in FORMAT_MARKERS.get(kind, FORMAT_MARKERS["check"]):
+        if marker not in text:
+            probs.append("нет метки %s" % marker)
+    if len(text) > BODY_MAX:
+        probs.append("длинно: %d симв. (макс. %d)" % (len(text), BODY_MAX))
+    for rx, what in _BODY_NOISE:
+        m = re.search(rx, text, re.I)
+        if m:
+            probs.append("техношум — %s: «%s»" % (what, m.group(0)))
+    return probs
 
 
 def _new_id(items) -> str:
