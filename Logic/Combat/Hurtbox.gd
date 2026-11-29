@@ -15,9 +15,9 @@ var identity: CombatIdentity = null
 func _ready() -> void:
 	monitoring = false     # зона сама ничего не ищет — её находят
 	monitorable = true
-	# Слои ставятся сборщиком/сценой; дефолт — PLAYER_HURTBOX (бит 3).
-	if collision_layer == 1:
-		collision_layer = 4
+	# Слои ставятся сборщиком/сценой; дефолт — PLAYER_BODY (бит 4, слой 3).
+	if collision_layer == PhysicsLayers.WORLD:
+		collision_layer = PhysicsLayers.PLAYER_BODY
 	collision_mask = 0
 
 ## Единая точка входа урона: прогоняет через правила и HealthComponent.

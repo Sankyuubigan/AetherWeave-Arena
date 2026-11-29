@@ -89,3 +89,27 @@ func step() -> void:
         body.remove_meta("p2_t0")
     else:
         _p2_cam_prev = cam_z
+
+## ФИКС 1.7 (06-ответ спеца): нулевой лаг камеры локального игрока. В сети
+## тело крутится только на сим-тиках netfox (30 Гц) — следовать basis тела
+## значит рваный yaw между тиками. Мышь пишет input_yaw в PlayerInput:
+## камера каждый кадр рендера берёт yaw НАПРЯМУЮ оттуда, позицию — из
+## интерполированного тела (physics_interpolation=true). Портальные фазы
+## не трогаем: ими владеет step() из физики (meta p2_entry).
+var _input_yaw_node: Node = null
+
+func _process(_delta: float) -> void:
+    if body == null or spring_arm == null:
+        return
+    if _input_yaw_node == null or not is_instance_valid(_input_yaw_node):
+        _input_yaw_node = body.get_node_or_null("LocalPlayerRig/PlayerInput")
+    if _input_yaw_node == null:
+        return  # rig отсутствует (марионетка/головной сервер) — камере нечем владеть
+    if body.has_meta("p2_entry"):
+        return  # Фаза 1/2 портала: ведёт step() из физического тика
+    var yaw: float = float(_input_yaw_node.call("get_input_yaw"))
+    var yaw_basis := Basis(Vector3.UP, yaw)
+    var basis := yaw_basis * Basis(Vector3(1, 0, 0), cam_pitch)
+    var pos: Vector3 = body.get_global_transform_interpolated().origin \
+            + yaw_basis * shoulder
+    spring_arm.global_transform = Transform3D(basis, pos)

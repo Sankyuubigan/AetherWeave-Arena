@@ -197,31 +197,9 @@ func _process(delta: float) -> void:
 		charge = minf(charge + delta, CHARGE_WINDOW)
 		stance_updated.emit(tier, charge)
 
-func _unhandled_input(event: InputEvent) -> void:
-	## Esc-отмена стойки (ТЗ спеца). UI-гард: открытое окно (SkillMenu ребёнок
-	## игрока, SkillForgeWindow/SettingsMenu автолоады) само обрабатывает Esc —
-	## стойку не трогаем (ССОТ ui_input_rules: UI открыто = игра в стороне).
-	if not is_active or not (event is InputEventKey):
-		return
-	if not event.pressed or event.echo:
-		return
-	if event.keycode != KEY_ESCAPE:
-		return
-	if _ui_open():
-		return
-	exit_stance("cancel")
-
-func _ui_open() -> bool:
-	var p := get_parent()
-	if p != null:
-		var menu = p.get_node_or_null("SkillMenu")
-		if menu != null and menu.get("is_open") == true:
-			return true
-	for path in ["/root/SkillForgeWindow", "/root/SettingsMenu"]:
-		var w := get_node_or_null(path)
-		if w != null and w.get("is_open") == true:
-			return true
-	return false
+## Esc-отмена стойки переехала в PlayerInput (LocalPlayerRig/PlayerInput,
+## локальный слой — спец 05-ответ В1/В3): у Logic-компонентов больше нет
+## input-обработчиков, стойку отменяет публичный exit_stance("cancel").
 
 func _log_event(what: String) -> void:
 	## SSOT логов трансформаций (§2 PRP): StallLogger в живой игре, print в

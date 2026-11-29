@@ -7,8 +7,9 @@ extends AnimatableBody3D
 ## только тела. AnimatableBody3D-обёртка (двигается JellyMonster за живым
 ## центром тела) — гарантированный приёмщик урона: рейкаст камеры (aim
 ## context), хоминг-контакт, АоЕ-shape, aim-assist (группа aim_targets).
-## Слой 8 «детект-only»: mask 0 — сам ни с чем не коллизится (мувер-цилиндр
-## остаётся ЕДИНСТВЕННЫМ физическим контактом желе с миром — правило v6).
+## Слой HURTBOXES (бит 8) «детект-only»: mask 0 — сам ни с чем не коллизится
+## (мувер-цилиндр остаётся ЕДИНСТВЕННЫМ физическим контактом желе с миром —
+## правило v6).
 
 const JellyScript = preload("res://Logic/JellyMonster.gd")
 
@@ -16,7 +17,7 @@ var jelly: SoftBody3D = null
 
 func _ready() -> void:
 	add_to_group("aim_targets") # AIM ASSIST Q29: цель «вражеских» скиллов
-	collision_layer = 8
+	collision_layer = PhysicsLayers.HURTBOXES
 	collision_mask = 0
 
 func take_damage(amount: int, impulse_dir: Vector3 = Vector3.ZERO) -> void:

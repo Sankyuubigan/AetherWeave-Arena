@@ -68,7 +68,7 @@ func _init() -> void:
 		pb.joint_type = JOINT_TYPE_CONE_TWIST if parent_name != "" else 0
 		pb.mass = mass
 		pb.collision_layer = 0
-		pb.collision_mask = 1
+		pb.collision_mask = PhysicsLayers.WORLD
 		pb.friction = 0.7
 		pb.transform = Transform3D(basis, pivot)
 		sim.add_child(pb)

@@ -1,7 +1,8 @@
 extends Area3D
 
-## Q49: слой 8 = хитбоксы желе; сердечко у него take_damage-only (heal нет) —
-## контакт ничего не делает, как и с любым телом без heal().
+## Q49: слой HURTBOXES (бит 8) = хитбоксы желе; сердечко у него
+## take_damage-only (heal нет) — контакт ничего не делает, как и с любым
+## телом без heal().
 ## Назначается в _ready (в теле класса — Parse Error).
 
 const ProjectilePool = preload("res://Logic/Skills/ProjectilePool.gd")
@@ -35,7 +36,7 @@ func set_caster(c: Node3D):
     caster = c
 
 func _ready():
-    collision_mask = 1 | 8
+    collision_mask = PhysicsLayers.MASK_PROJECTILE
     body_entered.connect(_on_body_entered)
     base_scale = scale
 
@@ -155,7 +156,9 @@ func _on_body_entered(body: Node):
     if body == caster or shrinking:
         return
 
-    if body.has_method("heal") and body.get("is_friendly"):
+    # Фаза 3: лечение (как урон) считает ТОЛЬКО сервер/оффлайн — клиентская
+    # копия ProjectileManager не трогает HP, сервер пришлёт его событием.
+    if NetCombatAPI.damage_enabled() and body.has_method("heal") and body.get("is_friendly"):
         body.heal(heal_amount)
         # Создаем визуальный эффект взрыва при лечении
         if burst_scene:

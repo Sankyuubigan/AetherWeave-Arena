@@ -114,7 +114,11 @@ func _build_hp_bar() -> void:
 
     hp_bar = ProgressBar.new()
     hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
-    hp_bar.show_percentage = true
+    # Баг 6 (юзер 28.11.26 «цифры хп выше, в центре экрана прямо на прицеле»):
+    # «100%» на плашке манекена — постоянная цифра, висевшая на 2.5 м ровно в
+    # прицеле 3-го лица. У всех остальных врагов процент выключен
+    # (HellEnemyBase/JellyHealth/PlayerHud) — манекен был единственным исключением.
+    hp_bar.show_percentage = false
     hp_bar.max_value = max_health
     hp_bar.value = max_health
 
@@ -134,7 +138,9 @@ func _build_hp_bar() -> void:
     floating_sprite = Sprite3D.new()
     floating_sprite.texture = viewport.get_texture()
     floating_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-    floating_sprite.position.y = 2.5
+    # 2.5 м — плашка висела в зоне прицела 3-го лица (баг 6); 2.05 = уровень
+    # головы капсулы 1.8 м (та же высота, что у врагов HellEnemyBase).
+    floating_sprite.position.y = 2.05
     add_child(floating_sprite)
 
 func _sync_bar() -> void:

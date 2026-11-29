@@ -3,6 +3,12 @@ extends RefCounted
 static var _skills: Dictionary = {}
 static var _initialized: bool = false
 
+## ФИКС 3.2 (06-ответ): стартовый набор — свежий игрок в сети НИКОГДА не
+## спавнится пустым (нет ни PlayerSession, ни пресета). Разблокируется без
+## списания SP. В оффлайне не применяется — поведение одиночки прежнее.
+const STARTER_SKILLS := ["fireball", "thunderclap"]
+const STARTER_BAR := ["fireball", "thunderclap"]
+
 # Кузница скиллов (Q36): персист пользовательских скиллов (user://custom_skills.json).
 const UserSkillDBScript := preload("res://Logic/Skills/UserSkillDB.gd")
 const SkillBranchDBScript := preload("res://Logic/Skills/SkillBranchDB.gd")

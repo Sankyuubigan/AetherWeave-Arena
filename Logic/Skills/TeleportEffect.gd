@@ -97,14 +97,15 @@ func _sweep(player: Node3D, target: Vector3) -> void:
     await tw.finished
     if not is_instance_valid(player):
         return
-    # Падение на точку: разгоняющийся дроп (EASE_IN) с ARRIVE_LIFT.
+    # Падение на точку: разгоняющийся дроп (EASE_IN QUAD = u²). Через
+    # tween_method+_drop_pose: tween_property пишет global_position напрямую —
+    # в сети это снова снапбэк (rollback перебивает записи вне свежего тика).
     var tw2 = player.create_tween()
-    tw2.tween_property(player, "global_position:y", target.y, DROP_TIME) \
-            .set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+    tw2.tween_method(_drop_pose.bind(player, end_up.y, target), 0.0, 1.0, DROP_TIME)
     await tw2.finished
     if not is_instance_valid(player):
         return
-    player.global_position = target
+    _drive_position(player, target)
     player.reset_physics_interpolation()
     player.collision_layer = layer_keep
     player.collision_mask = mask_keep
@@ -127,7 +128,30 @@ func _sweep_pose(u: float, player: Node3D, start: Vector3, end_up: Vector3) -> v
         return
     var e := u * u * (3.0 - 2.0 * u)
     var hop := HOP_HEIGHT * sin(PI * minf(u / 0.3, 1.0))
-    player.global_position = Vector3(
+    _drive_position(player, Vector3(
             lerpf(start.x, end_up.x, e),
             lerpf(start.y, end_up.y, e) + hop,
-            lerpf(start.z, end_up.z, e))
+            lerpf(start.z, end_up.z, e)))
+
+## Падение на точку (EASE_IN QUAD = u², эквивалент прежнего tween_property
+## с ease) — через ту же _drive_position.
+func _drop_pose(u: float, player: Node3D, top_y: float, target: Vector3) -> void:
+    if not is_instance_valid(player):
+        return
+    _drive_position(player,
+            Vector3(target.x, lerpf(top_y, target.y, u * u), target.z))
+
+## Запись позиции тела свипа. Сеть (баг юзера 28.11.26 «телепорт резко
+## откатывает назад»): прямой set global_position вне свежего тика перебивается
+## restore'ом ре-симуляции netfox → позицию ведём через warp-буфер контроллера
+## _warp_pending — он применяется в _rollback_tick на СВЕЖЕМ тике и попадает
+## в историю rollback-а (тот же паттерн, что warp_to дуэльного кольца).
+## Марионетка (не authority) — не пишем вовсе: её позицию ведёт владелец
+## своим свипом + sync. Оффлайн — прямая запись, rollback-а нет.
+func _drive_position(player: Node3D, pos: Vector3) -> void:
+    if not player.is_multiplayer_authority():
+        return
+    if "_warp_pending" in player and not NetRole.is_offline():
+        player.set("_warp_pending", pos)
+    else:
+        player.global_position = pos

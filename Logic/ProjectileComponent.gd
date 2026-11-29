@@ -1,7 +1,7 @@
 extends Area3D
 
-## Q49: слой 8 = хитбоксы желе (Logic/JellyHitbox.gd) — снаряд ловит их
-## контактом (Area3D дефолт-маска 1 софтбоди/хитбокс не видел).
+## Q49: слой HURTBOXES (бит 8) = хитбоксы желе (Logic/JellyHitbox.gd) —
+## снаряд ловит их контактом (Area3D дефолт-маска 1 софтбоди/хитбокс не видел).
 ## Назначается в _ready: присваивание встроенному свойству в теле класса —
 ## Parse Error «Unexpected identifier».
 
@@ -21,7 +21,7 @@ func set_direction(dir: Vector3):
     direction = dir.normalized()
 
 func _ready():
-    collision_mask = 1 | 8
+    collision_mask = PhysicsLayers.MASK_PROJECTILE
     body_entered.connect(_on_body_entered)
 
 func _physics_process(delta):
@@ -35,18 +35,27 @@ func _on_body_entered(body: Node):
     if has_meta("cast_caster") and body == get_meta("cast_caster"):
         return
 
-    # Сигнатуры take_damage разнятся: PlayerController — (amount),
-    # HealthComponent/HellEnemyBase — (amount, impulse_dir). По фактическому
-    # числу аргументов (регресс 8a41311: fireball бота в игрока = SCRIPT ERROR,
-    # урон не применялся).
-    if body.has_method("take_damage"):
+    # Сигнатуры take_damage разнятся: PlayerController — (amount,
+    # attacker: Node), HealthComponent/HellEnemyBase — (amount,
+    # impulse_dir: Vector3, ...). Диспатч по ТИПУ второго параметра —
+    # число аргументов их не различает (регресс 8a41311: fireball бота
+    # в игрока = SCRIPT ERROR, урон не применялся).
+    # Фаза 3: урон снаряда считает ТОЛЬКО сервер/оффлайн — клиентские копии
+    # ProjectileManager (meta net_visual) безвредны, HP приходит с сервера.
+    if NetCombatAPI.damage_enabled() and body.has_method("take_damage"):
         var _td_args: int = 1
+        var _td_second_vector := false
         for m in body.get_method_list():
             if m.name == "take_damage":
                 _td_args = m.args.size()
+                if _td_args >= 2:
+                    _td_second_vector = m.args[1].type == TYPE_VECTOR3
                 break
-        if _td_args >= 2:
+        if _td_second_vector:
             body.take_damage(damage, direction)
+        elif _td_args >= 2:
+            var atk = get_meta("cast_caster") if has_meta("cast_caster") else null
+            body.take_damage(damage, atk)
         else:
             body.take_damage(damage)
 

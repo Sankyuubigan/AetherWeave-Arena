@@ -32,8 +32,19 @@ func _ready() -> void:
     hp_bar.add_theme_stylebox_override("fill", sb)
     add_child(hp_bar)
 
+    # Баг 6 (юзер 28.11.26 «цифры хп выше, в центре экрана прямо на прицеле»):
+    # Label был PRESET_FULL_RECT + центровка → «20/100» рендерился В ЦЕНТРЕ
+    # ЭКРАНА (на прицеле), а не на полоске HP. Теперь — ровно по прямоугольнику
+    # полоски (те же якоря/оффсеты): текст лежит НА полосе внизу.
     hp_label = Label.new()
-    hp_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+    hp_label.anchor_left = hp_bar.anchor_left
+    hp_label.anchor_right = hp_bar.anchor_right
+    hp_label.anchor_top = hp_bar.anchor_top
+    hp_label.anchor_bottom = hp_bar.anchor_bottom
+    hp_label.offset_left = hp_bar.offset_left
+    hp_label.offset_right = hp_bar.offset_right
+    hp_label.offset_top = hp_bar.offset_top
+    hp_label.offset_bottom = hp_bar.offset_bottom
     hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
     hp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE

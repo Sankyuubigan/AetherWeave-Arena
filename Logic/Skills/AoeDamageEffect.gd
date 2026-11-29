@@ -46,8 +46,10 @@ func apply(caster: Node, context: Dictionary) -> void:
     var dmg: int = int(round(float(damage) * float(context.get("damage_mult", 1.0)) \
             * float(context.get("stance_power", 1.0))))
     var kb: float = float(context.get("knockback_mult", 1.0))
+    var hit: Array = []
     for res in results:
         var collider = res.collider
+        hit.append(collider)
         if collider.has_method("take_damage"):
             # Отброс рэгдолла: от центра взрыва к жертве.
             var from_blast := Vector3.ZERO
@@ -55,6 +57,23 @@ func apply(caster: Node, context: Dictionary) -> void:
             if c3d:
                 from_blast = (c3d.global_position - target_pos) * kb
             _apply_hit(collider, dmg, from_blast, caster)
+
+    # Лаг-компенсация (Фаза 3): игрок, промахнутый по ЖИВОЙ позиции (сервер
+    # видит его новее, чем кастер), перепроверяется по rewound-позиции из
+    # кольца 20 тиков — удар засчитывается, если взрыв накрыл цель там, где
+    # её видел кастер. Вне активного отката rewound_position = живая позиция
+    # (проверка вырождается в повторный замер и лишних хитов не даёт).
+    var lag := caster.get_node_or_null("/root/LagCompensation")
+    if lag != null:
+        for p in caster.get_tree().get_nodes_in_group("players"):
+            var n3 := p as Node3D
+            if n3 == null or not is_instance_valid(n3) or hit.has(n3):
+                continue
+            if not n3.has_method("take_damage"):
+                continue
+            var rp: Vector3 = lag.rewound_position(n3)
+            if rp.distance_to(target_pos) <= radius:
+                _apply_hit(n3, dmg, (rp - target_pos) * kb, caster)
 
 ## Кольцо ударной волны: ищем поверхность под точкой (прицел мог быть на
 ## стене — тогда кольцо ляжет на неё), диаметр = 2 * radius AoE.

@@ -13,7 +13,12 @@ extends Node
 ## по серверной ветке без спец-кода.
 static func is_server() -> bool:
 	var api := _mp()
-	return api != null and api.is_server()
+	# peer == null (меню/ретраи до коннекта): SceneMultiplayer.is_server()
+	# внутри зовёт get_unique_id и сыплет ERROR «No multiplayer peer» —
+	# честный ответ «не сервер» без спама в лог.
+	if api == null or api.multiplayer_peer == null:
+		return false
+	return api.is_server()
 
 ## Выделенный сервер без рендера/UI/аудио. В -s-скриптах автолоадов нет —
 ## функции статические, поэтому вызовы из генераторов тоже работают.
@@ -35,7 +40,9 @@ static func is_local_player(peer_id: int) -> bool:
 	if is_dedicated_server():
 		return false
 	var api := _mp()
-	return api != null and peer_id == api.get_unique_id()
+	if api == null or api.multiplayer_peer == null:
+		return false
+	return peer_id == api.get_unique_id()
 
 ## Одиночная игра (нет сетевого пира). Персист и таргетинг в оффлайне идут
 ## по серверной ветке; этот флаг нужен только там, где поведение различается

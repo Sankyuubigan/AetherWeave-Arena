@@ -172,6 +172,17 @@ func cast_skill(skill_id: String, extra_context: Dictionary = {}):
 	var skill = all_skills[skill_id]
 	if skill.is_passive:
 		return
+	# PRP Фаза 3.2: барьер матча — в LOADING_ARENA/COUNTDOWN касты не
+	# исполняются (движение разрешено). Остальные состояния не блокируем:
+	# в оффлайне менеджер остаётся в LOBBY навсегда, и гейт не должен
+	# ломать одиночку и старые пробы.
+	var mm = get_node_or_null("/root/MatchManager")
+	if mm != null:
+		var m_state := int(mm.get("state"))
+		if m_state == MatchTypes.MatchState.LOADING_ARENA \
+				or m_state == MatchTypes.MatchState.COUNTDOWN:
+			cast_rejected.emit("Матч ещё не начался")
+			return
 	# Кулдаун (вердикт спеца В.6.4): отказ с тостом; цифры отката на слоте
 	# ActionBar рисуются по cd_left().
 	if skill.cooldown > 0.0:
@@ -371,6 +382,20 @@ func set_net_aim(point: Vector3, dir: Vector3) -> void:
 	_net_aim_dir = dir.normalized() if dir.length() > 0.001 else dir
 	_net_aim_set = true
 
+## cast_skill возвращает void (много точек выхода), а серверу (NetCombat.
+## server_cast) и оффлайн-маршруту use_skill нужен ФАКТ успеха. cast_rejected
+## эмитится на всех путях отказа; сигналы синхронны — факт известен сразу
+## после вызова. Успех = cast_skill не отказал (отказы: откат, другой каст,
+## анимация ещё идёт).
+func cast_with_result(skill_id: String, extra_context: Dictionary = {}) -> bool:
+	var rejected := { "v": false }
+	var on_reject := func(_text: String) -> void: rejected["v"] = true
+	cast_rejected.connect(on_reject, CONNECT_ONE_SHOT)
+	cast_skill(skill_id, extra_context)
+	if cast_rejected.is_connected(on_reject):
+		cast_rejected.disconnect(on_reject)
+	return not rejected["v"]
+
 func _aim_context(player: Node, skill_id: String, skill, hand: String) -> Dictionary:
 	var camera = player.get_node_or_null("SpringArm3D/Camera3D")
 
@@ -469,9 +494,15 @@ func _validate_target(player: Node, skill, target_node, target_point: Vector3,
 	var assist = player.get_node_or_null("AimAssist")
 	var marked = assist.get_marked(skill.target_type) if assist else null
 	if marked:
+		# Лаг-компенсация (Фаза 3): сервер отматывает цель туда, где её видел
+		# удалённый кастер (кольцо 20 тиков); оффлайн/свой каст — живая позиция.
+		var lag := get_node_or_null("/root/LagCompensation")
+		var marked_pos: Vector3 = marked.global_position
+		if lag != null and marked is Node3D:
+			marked_pos = lag.rewound_position(marked)
 		return {
 			"target_node": marked,
-			"target_pos": marked.global_position + Vector3(0, 1.0, 0),
+			"target_pos": marked_pos + Vector3(0, 1.0, 0),
 			"hit_normal": Vector3.UP,
 		}
 	if target_node == null:
@@ -578,6 +609,13 @@ static func _find_skeleton(node: Node) -> Skeleton3D:
 		if r:
 			return r
 	return null
+
+## Смена скина (PlayerBuilder.set_skin): скелет под GraphicsWrapper/PlayerModel
+## сменился — CastIK перепривязывается к новому (в _ready он поймал старый).
+func retarget_ik() -> void:
+	var ik := get_node_or_null("CastIK")
+	if ik != null:
+		ik.set("skeleton", _find_skeleton(get_parent().get_node_or_null("GraphicsWrapper/PlayerModel")))
 
 func _cast_bar_start(duration: float, skill_name: String) -> void:
 	if not show_cast_bar:

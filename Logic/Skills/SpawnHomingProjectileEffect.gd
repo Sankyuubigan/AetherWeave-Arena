@@ -13,6 +13,10 @@ const ProjectilePool = preload("res://Logic/Skills/ProjectilePool.gd")
 func apply(caster: Node, context: Dictionary) -> void:
     if not projectile_scene:
         return
+    # Фаза 3 (ProjectileManager): на клиенте визуал снаряда приезжает
+    # s2c-событием менеджера (с catch-up) — локальный спавн его продублировал бы.
+    if NetCombatAPI.visual_only():
+        return
 
     var target = context.get("target_node")
     if not target:
@@ -53,3 +57,8 @@ func apply(caster: Node, context: Dictionary) -> void:
     # Передаем кастера, чтобы избежать попадания по себе
     if proj.has_method("set_caster"):
         proj.set_caster(caster)
+
+    # Фаза 3: сервер объявляет снаряд клиентам (копия догонит по target_path).
+    var pm := caster.get_node_or_null("/root/ProjectileManager")
+    if pm != null and pm.has_method("register_spawn"):
+        pm.register_spawn(proj, projectile_scene.resource_path, target)

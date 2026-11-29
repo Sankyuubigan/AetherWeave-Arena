@@ -12,7 +12,10 @@ var health: Node = null
 ## Узел, чья мировая позиция используется для цифр (обычно тело/визуал).
 ## null → пробуем сам health, если он Node3D.
 var anchor: Node3D = null
-var number_offset: Vector3 = Vector3(0, 2.2, 0)
+## Цифры над головой жертвы (docstring «Label3D над жертвой»): 2.2 висели
+## заметно выше головы и в 3-м лице ложились «на прицел» (баг 4 юзера
+## 28.11.26). Урон и хил берут одну и ту же точку (_number_pos).
+var number_offset: Vector3 = Vector3(0, 1.6, 0)
 
 func _ready() -> void:
 	# Dedicated server не рисует и не звучит (SPEC §2.3).
@@ -33,8 +36,11 @@ func _ready() -> void:
 func _on_damage_attempted(_amount: int) -> void:
 	_note_combat()
 
-func _on_damaged(amount: int, _attacker: Node, hit_pos: Vector3) -> void:
-	_spawn_number_at(hit_pos, amount, false)
+func _on_damaged(amount: int, _attacker: Node, _hit_pos: Vector3) -> void:
+	# Над жертвой, не в hit_pos (docstring «Label3D над жертвой»): точка
+	# попадания висит в воздухе у прицела — «цифры HP на прицеле, намного
+	# выше» (баг 4 юзера 28.11.26). AoE кладёт цифры над каждой жертвой.
+	_spawn_number_at(_number_pos(), amount, false)
 
 func _on_healed(amount: int) -> void:
 	_spawn_number_at(_number_pos(), amount, true)

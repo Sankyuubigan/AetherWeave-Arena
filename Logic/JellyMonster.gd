@@ -231,11 +231,11 @@ func _setup_physics() -> void:
 	pressure_coefficient = 1.35 # купол как у одобренного JELLY4
 	damping_coefficient = 0.02
 	simulation_precision = 7 # 18 был против протекания сквозь ПОЛ, но пол
-	# невидим (mask 2) — 7 достаточно, CPU ×2.5 легче (спец §8.5)
-	# Слой/маска 2: пол (слой 1) и мувер ИСКЛЮЧЕНЫ из контактов желе —
+	# невидим (маска ENEMIES) — 7 достаточно, CPU ×2.5 легче (спец §8.5)
+	# Слой/маска ENEMIES: пол (WORLD) и мувер ИСКЛЮЧЕНЫ из контактов желе —
 	# опора = пин-кольцо на мувере, движковых контактов софтбоди нет вовсе.
-	collision_layer = 2
-	collision_mask = 2
+	collision_layer = PhysicsLayers.ENEMIES
+	collision_mask = PhysicsLayers.ENEMIES
 	total_mass = 40.0
 
 ## Watertight-икосфера (Q25-B): SphereMesh 32×20 не замкнут — UV-шов с
@@ -437,7 +437,7 @@ func jolt_from(from_pos: Vector3, strength := 9.0, scary := true) -> void:
 	else:
 		_kick_mover(away, RIG_KICK * k)
 
-## Q49: урон от скиллов (приёмщик — JellyHitbox, слой 8; duck-typing
+## Q49: урон от скиллов (приёмщик — JellyHitbox, слой HURTBOXES; duck-typing
 ## take_damage у хитскана/AoE/проектайлов). Физ-ответ: дрожь купола + кик
 ## мувера от точки удара; FSM-испуга нет (см. jolt_from).
 func take_damage(amount: int, impulse_dir: Vector3 = Vector3.ZERO) -> void:
@@ -548,8 +548,8 @@ func _add_mover_rig() -> void:
 	var mpm := PhysicsMaterial.new()
 	mpm.friction = 0.05
 	_mover.physics_material_override = mpm
-	_mover.collision_layer = 1
-	_mover.collision_mask = 1
+	_mover.collision_layer = PhysicsLayers.WORLD
+	_mover.collision_mask = PhysicsLayers.WORLD
 	_mover.lock_rotation = true
 	_mover.top_level = true # узел желе уходит в identity — мувер живёт в мире
 	var mcs := CollisionShape3D.new()

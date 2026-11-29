@@ -14,6 +14,8 @@ extends Node
 ## создать камеру и перехватить мышь у настоящего локального игрока.
 
 const PLAYER_SCENE := "res://Scenes/player.tscn"
+## ФИКС 3.2 (06-ответ): стартовый набор навыков берём из статического реестра.
+const SkillDBScript := preload("res://Logic/Skills/SkillDB.gd")
 const SPAWN_GROUP := "net_spawned_players"
 const BUILTIN_PLAYER_NAME := "Player"
 ## id хоста в ENet (он же единственный серверный пир).
@@ -25,14 +27,6 @@ var _local_peer_id: int = 0
 
 var _players: Dictionary = {}  # peer_id -> Node
 var _roster: Array[int] = []
-## Сырое состояние, присланное КЛИЕНТАМИ (peer_id -> [pos, yaw, vel, on_floor]).
-## Сервер не берёт позицию из своей копии персонажа клиента: та плавно
-## интерполируется, и рассылка её обратно давала бы двойное сглаживание
-## (клиент видел бы свой же путь, прошедший через фильтр). Ретранслируем как есть.
-var _client_state: Dictionary = {}
-## Снапшоты позиций 20 Гц (Фаза 1). Rollback-реконсиляция — Фаза 2.
-var _snapshot_accum: float = 0.0
-const SNAPSHOT_HZ := 20.0
 
 ## Автолоад по пути, не по имени: прямая ссылка компилируется только при
 ## загруженном реестре автолоадов (check_parse грузит скрипты поодиночке).
@@ -52,6 +46,14 @@ func _ready() -> void:
 	nm.peer_joined.connect(_on_peer_joined)
 	nm.peer_left.connect(_on_peer_left)
 	nm.server_disconnected.connect(_on_server_disconnected)
+	# ФИКС 4.4 (06-ответ): teardown сети — чистим марионеток и переспавниваем
+	# оффлайн-персонажа, иначе после leave() лог засорялся «No multiplayer peer».
+	nm.network_stopped.connect(_on_network_stopped)
+	# Матч (PRP Фаза 2): команды/слоты читаем из MatchManager, при смене
+	# режима/состава обновляем team_id в CombatIdentity уже заспавненных.
+	var mm := get_node_or_null("/root/MatchManager")
+	if mm != null:
+		mm.connect("players_changed", _on_match_players_changed)
 
 func _process(delta: float) -> void:
 	var nm := _net()
@@ -60,86 +62,10 @@ func _process(delta: float) -> void:
 	# Пока сеть жива — помним, кто мы. После разрыва get_unique_id() уже
 	# бесполезен (см. _local_peer_id).
 	_local_peer_id = multiplayer.get_unique_id()
-	_snapshot_accum += delta
-	var period := 1.0 / SNAPSHOT_HZ
-	if _snapshot_accum < period:
-		return
-	_snapshot_accum = 0.0
-	if NetRole.is_server():
-		_broadcast_snapshots()
-	else:
-		_send_own_state()
-
-## Клиент → сервер: своё состояние 20 Гц.
-## Без этого хост НИКОГДА не видел, где находится клиент: снапшоты шли только
-## сервер→клиент, и копия клиента на сервере застывала на точке спавна.
-func _send_own_state() -> void:
-	var me = get_local_player()
-	if me == null or not is_instance_valid(me):
-		return
-	var on_floor: bool = me.is_grounded() if me.has_method("is_grounded") else me.is_on_floor()
-	_rpc_client_state.rpc(me.global_position, me.rotation.y, me.velocity, on_floor)
-
-## Сервер: собрать состояние всех игроков и разослать одним пакетом.
-## Формат записи: [position, yaw, velocity, on_floor].
-## velocity/on_floor — для анимации марионетки: без них чужой игрок скользил
-## статуей в Idle (аниматор читает скорость и «на земле ли»).
-func _broadcast_snapshots() -> void:
-	if multiplayer.get_peers().is_empty():
-		return
-	var data := {}
-	for id in _players.keys():
-		if id == SERVER_PEER_ID:
-			var p = _players[id]
-			if not is_instance_valid(p):
-				continue
-			data[id] = [p.global_position, p.rotation.y, p.velocity,
-					p.is_grounded() if p.has_method("is_grounded") else p.is_on_floor()]
-		elif _client_state.has(id):
-			data[id] = _client_state[id]
-	if data.is_empty():
-		return
-	_rpc_snapshot.rpc(data)
-
-## Клиент → сервер: свой собственный персонаж (20 Гц).
-## any_peer обязателен (клиент — не authority); личность берём из
-## get_remote_sender_id(), а не из полезной нагрузки — иначе любой пир мог бы
-## двигать чужого персонажа.
-@rpc("any_peer", "call_remote", "unreliable_ordered")
-func _rpc_client_state(pos: Vector3, yaw: float, vel: Vector3, on_floor: bool) -> void:
-	if not NetRole.is_server():
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	if sender == 0 or sender == SERVER_PEER_ID:
-		return
-	if not _players.has(sender):
-		return
-	_client_state[sender] = [pos, yaw, vel, on_floor]
-	# Локальная копия на сервере тоже должна двигаться — иначе хосту
-	# показывать нечего, а коллизии/таргетинг считались бы по точке спавна.
-	var p = _players.get(sender)
-	if p != null and is_instance_valid(p) and p.has_method("set_net_target"):
-		p.set_net_target(pos, yaw, vel, on_floor)
-
-@rpc("authority", "call_remote", "unreliable_ordered")
-func _rpc_snapshot(data: Dictionary) -> void:
-	var my_id := multiplayer.get_unique_id()
-	for key in data.keys():
-		var id := int(key)
-		# Своего персонажа не трогаем: им управляет локальный ввод,
-		# а сервер догонит его сам (Фаза 2 — реконсиляция).
-		if id == my_id:
-			continue
-		var p = _players.get(id)
-		if p == null or not is_instance_valid(p):
-			continue
-		var arr = data[key]
-		if p.has_method("set_net_target"):
-			# Старый формат (2 поля) тоже принимаем: сервер и клиент могут
-			# быть разных версий при частичном обновлении билдов.
-			var vel: Vector3 = arr[2] if arr.size() > 2 else Vector3.ZERO
-			var on_floor: bool = bool(arr[3]) if arr.size() > 3 else true
-			p.set_net_target(arr[0], float(arr[1]), vel, on_floor)
+	# Движение (C-блок): 20 Гц снапшоты УДАЛЕНЫ — их заменил netfox
+	# RollbackSynchronizer на каждом игроке (сервер-авторитет): ввод клиентов
+	# идёт через NetInputProxy, состояние рассылает сервер, клиент
+	# предсказывает своего. Никакой ручной пересылки состояний здесь нет.
 
 ## ── Публичное ──────────────────────────────────────────────────────────────
 
@@ -274,8 +200,32 @@ func _spawn_for_peer(peer_id: int, slot: int) -> void:
 	host.add_child(player)
 	var nm := _net()
 	var mode: int = int(nm.get("match_mode")) if nm != null else MatchTypes.GameMode.COOP_PVE
-	var offset := MatchTypes.spawn_offsets(mode, _team_of(peer_id), slot)
+	# Команда/слот — из матча (PRP Фаза 2.3): спавн-позиция = MatchTypes.
+	# spawn_offsets(mode, team, slot). Матч-менеджер не знает пира (гонка RPC)
+	# — видимая деградация с фолбэком, не тихая (PRP правило 6).
+	var mm := get_node_or_null("/root/MatchManager")
+	var team: int = _team_of(peer_id)
+	var slot_mm := slot
+	if mm != null:
+		# MatchManager — SSOT режима (PRP п.9): set_mode лобби меняет позицию
+		# спавна даже без изменения match_mode в NetworkManager (гейт 2.2).
+		mode = int(mm.get("mode"))
+		team = int(mm.call("get_team_of", peer_id))
+		var s := int(mm.call("get_slot_of", peer_id))
+		if s < 0:
+			push_warning("[Spawner] MatchManager не знает пира %d — фолбэк слота %d" % [peer_id, slot])
+		else:
+			slot_mm = s
+	var offset := MatchTypes.spawn_offsets(mode, team, slot_mm)
 	player.global_position = Vector3(0, 1, 0) + offset
+	# Идентичность бойца (SPEC §4.2): команда из матча — арбитр CombatRules
+	# различает своих/чужих в PvP. entity_id = 0 (выдача id — отдельная система).
+	if player.get_node_or_null("CombatIdentity") == null:
+		var ident := CombatIdentity.new()
+		ident.name = "CombatIdentity"
+		ident.team_id = team
+		ident.peer_id = peer_id
+		player.add_child(ident)
 	player.add_to_group(SPAWN_GROUP)
 	_players[peer_id] = player
 	print("[Spawner] пир %d → %s (%s)" % [peer_id, player.name,
@@ -287,22 +237,169 @@ func _spawn_for_peer(peer_id: int, slot: int) -> void:
 		if nc != null and nc.has_method("on_puppet_spawned"):
 			nc.on_puppet_spawned(peer_id)
 	elif peer_id == multiplayer.get_unique_id():
+		# ФИКС 3.2 (06-ответ): свежий игрок НИКОГДА не спавнится пустым.
+		# _ready уже восстановил PlayerSession, если та жива (персист между
+		# картами); если сессия пуста (новый процесс) — дефолт-пресет или
+		# стартовый набор SkillDB.
+		_ensure_local_loadout(player)
 		var nc2 = get_node_or_null("/root/NetCombat")
-		if nc2 != null and nc2.has_method("send_loadout"):
-			# Кадр задержки: _ready() персонажа ещё заполняет unlocked_skills.
-			nc2.call_deferred("send_loadout")
+		if nc2 != null:
+			# ФИКС 3.5 (06-ответ): NetCombat подписывается на loadout_changed —
+			# любое изменение лоадаута (пресет/покупка) немедленно уезжает серверу.
+			if nc2.has_method("bind_local_player"):
+				nc2.call("bind_local_player", player)
+			if nc2.has_method("send_loadout"):
+				# Кадр задержки: _ready() персонажа ещё заполняет unlocked_skills.
+				nc2.call_deferred("send_loadout")
 
 func _despawn(peer_id: int) -> void:
 	var p = _players.get(peer_id)
 	if p != null and is_instance_valid(p):
 		p.queue_free()
 	_players.erase(peer_id)
-	# Иначе ретрансляция продолжала бы слать состояние ушедшего пира
-	# (персонажа уже нет, а запись осталась — данные-зомби).
-	_client_state.erase(peer_id)
 	var nc = get_node_or_null("/root/NetCombat")
 	if nc != null and nc.has_method("forget_peer"):
 		nc.forget_peer(peer_id)
+
+## ФИКС 3.2 (06-ответ спеца): локальный игрок в сети не должен быть пустым.
+## PlayerSession пуста (новый процесс) → автозагрузка первого пресета из
+## user://skill_presets.json; файла нет → стартовый набор SkillDB + слоты
+## ActionBar. Вызывается ПОСЛЕ _ready игрока (restore сессии уже случился),
+## ДО send_loadout. В оффлайне не вызывается — поведение одиночки прежнее.
+func _ensure_local_loadout(player: Node) -> void:
+	var session = get_node_or_null("/root/PlayerSession")
+	if session != null and bool(session.get("has_state")):
+		return  # персист между картами — восстановление уже случилось в _ready
+	var f := FileAccess.open("user://skill_presets.json", FileAccess.READ)
+	if f != null:
+		var data = JSON.parse_string(f.get_as_text())
+		f.close()
+		if data is Array and not (data as Array).is_empty():
+			var preset: Dictionary = data[0]
+			for sid in preset.get("skills", []):
+				var key := String(sid)
+				if player.unlocked_skills.has(key):
+					player.unlocked_skills[key] = true
+			player.skill_points = int(preset.get("sp", player.skill_points))
+			var bar: Array = preset.get("bar", [])
+			var ab = player.get_node_or_null("ActionBar")
+			if ab != null:
+				for i in ab.slots.size():
+					var sid: String = bar[i] if i < bar.size() else ""
+					ab.slots[i].set_skill(str(sid))
+			if player.has_method("update_hud"):
+				player.update_hud()
+			print("[Spawner] лоадаут восстановлен из дефолт-пресета")
+			return
+	# Пресетов нет — базовый стартовый набор (игрок НИКОГДА не пустой).
+	for sid in SkillDBScript.STARTER_SKILLS:
+		if player.unlocked_skills.has(sid):
+			player.unlocked_skills[sid] = true
+	var ab2 = player.get_node_or_null("ActionBar")
+	if ab2 != null:
+		var i := 0
+		for sid in SkillDBScript.STARTER_BAR:
+			if i < ab2.slots.size():
+				ab2.slots[i].set_skill(String(sid))
+			i += 1
+	if player.has_method("update_hud"):
+		player.update_hud()
+	print("[Spawner] применён стартовый набор навыков (%d)" % SkillDBScript.STARTER_SKILLS.size())
+
+## Место воскрешения игрока: сервер держит актуальную точку спавна из матча,
+## клиент получает её RPC-ом (своя сцена у каждого пира, change_scene тут не годится).
+func respawn_point_for(peer_id: int) -> Vector3:
+	var offset := Vector3.ZERO
+	var mm := get_node_or_null("/root/MatchManager")
+	if mm != null:
+		var mode: int = int(mm.get("mode"))
+		var team := int(mm.call("get_team_of", peer_id))
+		var slot := int(mm.call("get_slot_of", peer_id))
+		if slot >= 0:
+			offset = MatchTypes.spawn_offsets(mode, team, slot)
+	return Vector3(0, 1, 0) + offset
+
+## Сервер: поднять игрока после смерти (HP/визуал/позиция), затем разослать
+## всем клиентам respawn-событие. Вызывается из NetCombat по таймеру.
+func respawn_peer(peer_id: int) -> void:
+	if not NetRole.is_server():
+		return
+	var player := get_player(peer_id)
+	if player == null or not is_instance_valid(player):
+		return
+	var point := respawn_point_for(peer_id)
+	_respawn_player_node(player, point)
+	var nc := get_node_or_null("/root/NetCombat")
+	if nc != null and nc.has_method("broadcast_respawn"):
+		nc.call("broadcast_respawn", peer_id, point)
+
+func _respawn_player_node(player: Node, point: Vector3) -> void:
+	if player.has_method("respawn"):
+		player.call("respawn")
+	# Позицию пишем ДВАжды: physics-интерполяция и netfox-ролбэк на сервере
+	# могут перезаписать её в следующем тике — отложенный повтор страхует.
+	(player as Node3D).global_position = point
+	call_deferred("_defer_respawn_position", player, point)
+	var rag := player.get_node_or_null("Ragdoll")
+	if rag != null and rag.has_method("clear"):
+		rag.call("clear")
+	elif rag != null and rag.has_method("deactivate"):
+		rag.call("deactivate")
+	var wrapper = player.get("graphics_wrapper")
+	if wrapper is Node3D:
+		(wrapper as Node3D).show()
+	var col = player.get_node_or_null("CollisionShape3D")
+	if col is CollisionShape3D:
+		col.set_deferred("disabled", false)
+
+func _defer_respawn_position(player: Node, point: Vector3) -> void:
+	if is_instance_valid(player):
+		(player as Node3D).global_position = point
+
+## Клиент: применить серверный респавн к своей копии (у марионеток тоже
+## надо снять труп/вернуть коллайдер — иначе чужой игрок остаётся мёртвым).
+func apply_net_respawn(peer_id: int, point: Vector3) -> void:
+	var player := get_player(peer_id)
+	if player == null or not is_instance_valid(player):
+		return
+	_respawn_player_node(player, point)
+	#peer_id серверный (ENet) — у клиента свой игрок лежит под local_peer_id,
+	#а не под peer_id (это чужой id пира в оффлайн-спавнере). Страховка:
+	#воскрешаем ВСЕХ игроков с is_dying — локального в том числе.
+	var local := get_local_player()
+	if local != null and local != player and is_instance_valid(local) \
+			and bool(local.get("is_dying")):
+		_respawn_player_node(local, point)
+
+## ФИКС 4.4 (06-ответ): полный teardown при выходе из сети (leave() хоста).
+## Сетевые игроки удаляются (вместе с их RollbackSynchronizer/TickInterpolator),
+## спавнится чистый оффлайн-Player — PlayerBuilder при is_offline rollback-
+## обвязку не ставит. Иначе узлы с rollback ссылались на мёртвый пир:
+## «No multiplayer peer is assigned» в логе.
+func _on_network_stopped() -> void:
+	for id in _players.keys().duplicate():
+		_despawn(id)
+	_roster.clear()
+	_local_peer_id = 0
+	_respawn_offline_player()
+
+## Переспавн встроенного оффлайн-персонажа (ФИКС 4.4): чистый player.tscn,
+## local_control = true (дефолт), без сетевой обвязки.
+func _respawn_offline_player() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var host: Node = tree.current_scene if tree.current_scene != null else tree.root
+	if host == null:
+		return
+	var scene := load(PLAYER_SCENE) as PackedScene
+	if scene == null:
+		return
+	var player: Node = scene.instantiate()
+	player.name = BUILTIN_PLAYER_NAME
+	host.add_child(player)
+	player.global_position = Vector3(0, 1, 0)
+	print("[Spawner] оффлайн-персонаж пересоздан после выхода из сети")
 
 ## Встроенный в арену Player (из .tscn) в сети не нужен: игроков создаёт
 ## спавнер. Иначе на арене окажется лишний неуправляемый персонаж.
@@ -313,6 +410,14 @@ func _remove_builtin_player(tree: SceneTree) -> void:
 	var builtin := scene.get_node_or_null(BUILTIN_PLAYER_NAME)
 	if builtin != null:
 		print("[Spawner] убираю встроенного Player из сцены (сетевая игра)")
+		# ФИКС 3.1 (06-ответ): сессию снимаем ДО queue_free. Удаление отложено
+		# до конца кадра и случится РАНЬШЕ _ready спавненых игроков: без
+		# capture они бы восстановили ПУСТОЕ состояние — сетевые персонажи
+		# рождались без навыков и с пустым ActionBar («скиллы не работают»).
+		# Автолоад по пути, не по имени (check_parse грузит скрипты поодиночке).
+		var session := get_node_or_null("/root/PlayerSession")
+		if session != null:
+			session.capture(builtin)
 		builtin.queue_free()
 
 func _team_of(peer_id: int) -> int:
@@ -321,3 +426,18 @@ func _team_of(peer_id: int) -> int:
 	if mode == MatchTypes.GameMode.COOP_PVE:
 		return MatchTypes.TeamId.TEAM_ALPHA
 	return MatchTypes.TeamId.TEAM_ALPHA if peer_id == 1 else MatchTypes.TeamId.TEAM_BRAVO
+
+## Смена режима/состава матча: синхронизируем team_id в идентичностях
+## уже заспавненных игроков (иначе после set_mode арбитр бьёт по старым
+## командам до респавна).
+func _on_match_players_changed() -> void:
+	var mm := get_node_or_null("/root/MatchManager")
+	if mm == null:
+		return
+	for id in _players.keys():
+		var p = _players[id]
+		if not is_instance_valid(p):
+			continue
+		var ident := p.get_node_or_null("CombatIdentity") as CombatIdentity
+		if ident != null:
+			ident.team_id = int(mm.call("get_team_of", int(id)))

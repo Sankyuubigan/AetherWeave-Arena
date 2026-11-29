@@ -16,6 +16,9 @@ signal fuel_delta(delta: float)
 ## Причина последнего выхода (В.4.2: баннер причины живёт в UI после закрытия
 ## стойки; UI читает при переходе is_flowing true→false).
 var last_exit_reason := ""
+## Ритм-античит (Фаза 3): монотонный индекс бита кондуктора (bar×4+beat) —
+## уходит серверу с каждым засчитанным ударом в Потоке (report_beat).
+var _beat_idx := 0
 
 ## ── Конфиг (ТЗ спеца, правится только здесь) ─────────────────────────────
 const STANCE_SKILL_ID := "bard_flow"
@@ -100,6 +103,25 @@ func _ready() -> void:
 	if _stance != null:
 		_stance.stance_entered.connect(_on_stance_entered)
 		_stance.stance_exited.connect(_on_stance_exited)
+	# Ритм-античит (Фаза 3): счётчик битов RhythmConductor (bar×4+beat).
+	# Кондуктор общий (автолоад) — тикает и оффлайн, отчёт уходит только в сети.
+	var cond := get_node_or_null("/root/RhythmConductor")
+	if cond != null and not cond.beat_tick.is_connected(_on_beat_tick):
+		cond.beat_tick.connect(_on_beat_tick)
+
+## Текущий бит сетки кондуктора: монотонный индекс для сервер-валидатора.
+func _on_beat_tick(bar: int, beat: int) -> void:
+	_beat_idx = bar * 4 + beat
+
+## Ритм-античит (Фаза 3): честный счётчик битов уходит серверу. Оффлайн — тишина.
+func _report_beat_net() -> void:
+	if NetRole.is_offline():
+		return
+	var nc := get_node_or_null("/root/NetCombat")
+	if nc != null and nc.has_method("report_beat"):
+		# @rpc-метод зовётся ТОЛЬКО через .rpc()/.rpc_id(): прямой вызов
+		# исполняется локально (прогон 3 пробы N3: sender=0 у клиента).
+		nc.report_beat.rpc(_beat_idx)
 
 func _sibling(name: String) -> Node:
 	return get_parent().get_node_or_null(name)
@@ -212,19 +234,21 @@ func _on_note_judged(_note_id: int, verdict: String, _kind: String = "") -> void
 		return
 	var delta := 0.0
 	match verdict:
-		"perfect":
-			var old := fuel
-			fuel = minf(fuel + FUEL_PERFECT, FUEL_CAP)
-			delta = fuel - old
-			barrier = mini(barrier + BARRIER_PERFECT, BARRIER_MAX)
-			notes_hit += 1
-			tier = _tier_from_hits(notes_hit)
 		"good":
 			var old := fuel
 			fuel = minf(fuel + FUEL_GOOD, FUEL_CAP)
 			delta = fuel - old
 			notes_hit += 1
 			tier = _tier_from_hits(notes_hit)
+			_report_beat_net()
+		"perfect":
+			var old2 := fuel
+			fuel = minf(fuel + FUEL_PERFECT, FUEL_CAP)
+			delta = fuel - old2
+			barrier = mini(barrier + BARRIER_PERFECT, BARRIER_MAX)
+			notes_hit += 1
+			tier = _tier_from_hits(notes_hit)
+			_report_beat_net()
 		"miss":
 			fuel = fuel + FUEL_MISS
 			delta = FUEL_MISS

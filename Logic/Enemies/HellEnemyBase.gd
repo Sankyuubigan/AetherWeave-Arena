@@ -45,6 +45,7 @@ var floating_sprite: Sprite3D
 
 func _ready():
 	add_to_group("aim_targets") # AIM ASSIST Q29: враг ада — цель «вражеских» скиллов
+	add_to_group("net_enemies") # Фаза 4: EnemyNetSync рассылает снапшоты группы
 	_configure()
 	current_health = max_health
 	spawn_pos = global_position
@@ -121,6 +122,11 @@ func _build_hp_bar() -> void:
 	add_child(floating_sprite)
 
 func _physics_process(delta: float) -> void:
+	# Фаза 4 (ССОТ «ИИ/NavigationAgent3D только is_server»): симуляция моба —
+	# только на сервере; на клиенте мобов вообще нет (там EnemyPuppet-марионетки).
+	# Структурный гард уже был (спавн server-only в HellArena), это защита в глубину.
+	if not NetRole.is_server():
+		return
 	if is_dead:
 		return
 	if not is_on_floor():

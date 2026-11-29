@@ -182,7 +182,7 @@ func _move_unstuck(delta: float, m) -> void:
 	_sample_left = UNSTUCK_WIN
 
 ## Whisker-steering: 3 луча (центральный dir, ±STEER_HALF_DEG) из центра
-## мувера на высоте STEER_Y, длина STEER_LEN, маска статики (слой 1),
+## мувера на высоте STEER_Y, длина STEER_LEN, маска статики (WORLD),
 ## исключены сам мувер и игрок. Свободный боковой луч предпочтён; при блоке
 ## центра подмешивается касательная к нормали препятствия (спец §БАГ-C.2).
 func _steer(m, dir: Vector3) -> Vector3:
@@ -197,7 +197,7 @@ func _steer(m, dir: Vector3) -> Vector3:
 	if _player_rid.is_valid():
 		exclude.append(_player_rid)
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * STEER_LEN)
-	q.collision_mask = 1
+	q.collision_mask = PhysicsLayers.WORLD
 	q.exclude = exclude
 	var hit: Dictionary = space.intersect_ray(q)
 	if hit.is_empty():
@@ -213,7 +213,7 @@ func _steer(m, dir: Vector3) -> Vector3:
 	for a in [STEER_HALF_DEG, -STEER_HALF_DEG]:
 		var rd := dir.rotated(Vector3.UP, deg_to_rad(a)).normalized()
 		var qr := PhysicsRayQueryParameters3D.create(origin, origin + rd * STEER_LEN)
-		qr.collision_mask = 1
+		qr.collision_mask = PhysicsLayers.WORLD
 		qr.exclude = exclude
 		var hr: Dictionary = space.intersect_ray(qr)
 		if hr.is_empty():

@@ -32,21 +32,23 @@ var local_control: bool = true
 ## Сетевой id владельца (0 = оффлайн/не назначен). Ставит PlayerSpawner
 ## ДО add_child; нужен для маршрутизации RPC и подписи «кто это».
 var net_peer_id: int = 0
+## ФИКС 1.3 (06-ответ): ввод сетевого локального игрока собирается в
+## NetworkTime.before_tick_loop — флаг для симметричного отключения в _exit_tree.
+var _net_input_connected := false
 ## Марионетка (чужой персонаж): цель, к которой её ведёт сеть, а не физика.
 ## Позицию авторитетно считает сервер и присылает снапшотами (Фаза 1 —
 ## прямая интерполяция; rollback-реконсиляция будет в Фазе 2).
-var net_target_position: Vector3 = Vector3.ZERO
-var net_target_yaw: float = 0.0
-var net_has_target: bool = false
-## Скорость марионетки, какой её видит сервер (x/z — горизонталь, y — вертикаль),
-## и стоит ли она на земле. Нужны АНИМАЦИИ: PlayerAnimationComponent выбирает
-## Idle/Run/Jump/Falling по parent.velocity и parent.is_on_floor(), а
-## _apply_net_target velocity обнуляет — без этих двух полей чужой игрок
-## «скользил» статуей в Idle, даже когда бежал или падал.
-var net_velocity: Vector3 = Vector3.ZERO
+## Сеть (C-блок, netfox): позицию/поворот/velocity ведёт сервер
+## (RollbackSynchronizer, state_properties). Ничего из цели-снапшотов здесь
+## больше нет — 20 Гц _rpc_client_state заменены rollback-синхронизацией.
+## net_on_floor синхронизируется как state-свойство: у марионетки на клиенте
+## move_and_slide не зовётся, is_on_floor() застыл бы на моменте спавна
+## (аниматор обязан спрашивать is_grounded(), не is_on_floor() напрямую).
 var net_on_floor: bool = true
-## Скорость подтягивания марионетки к серверной цели (1/с). 18 ≈ 55 мс до 63%.
-const NET_INTERP_SPEED := 18.0
+## Грань Space прошлого СИМ-шага (не кадра): прыжок = удержание, которого
+## не было на прошлом тике. Ввод идёт из NetInputProxy — на сервере ре-сим
+## повторяет прошлые тики, поэтому грань обязана считаться от прокси.
+var _prev_space: bool = false
 ## Pitch камеры — СКАЛЯР (SSOT). Читать его обратно из базиса пивота нельзя:
 ## в Фазе 1 базис маппится матрицей портала (произвольный yaw/наклон) и
 ## эйлер YXZ такого базиса возвращает мусор (гимбал-флип) → инверсия мыши,
@@ -71,6 +73,11 @@ var player_hp: int = 100
 var _groove_prev_keys: int = 0
 
 var unlocked_skills = {}
+## ФИКС 3.4 (06-ответ спеца 28.11): лоадаут изменился (пресет / покупка /
+## возврат навыка). NetCombat на клиенте по сигналу немедленно пересылает
+## серверу новый набор — раньше send_loadout уходил ОДИН раз при спавне
+## (пустым), и сервер не знал про купленное/загруженное.
+signal loadout_changed
 var can_double_jump: bool = false
 var was_space_pressed: bool = false
 
@@ -123,16 +130,6 @@ func _ready():
     spring_arm = $SpringArm3D
     graphics_wrapper = $GraphicsWrapper
     spell_caster = $SpellCasterComponent
-    
-    if spring_arm and local_control:
-        # Пивот/фазы порталов живут в отдельном компоненте (Logic/Player/
-        # PlayerCameraRig.gd): серверная логика камеру не тащит, а пробы
-        # продолжают читать player._cam_pitch / player.spring_arm.
-        _cam_rig = preload("res://Logic/Player/PlayerCameraRig.gd").new()
-        _cam_rig.name = "CameraRig"
-        add_child(_cam_rig)
-        _cam_rig.bind(self, spring_arm, camera)
-        _arm_mask = _cam_rig.arm_mask
 
     if graphics_wrapper:
         graphics_wrapper.position.y = -1.0
@@ -152,121 +149,58 @@ func _ready():
 
     # Персист скиллов между картами (19.11.26): change_scene пересоздаёт игрока,
     # купленные навыки/SP слетали в ноль. Восстановление из автолоада-сессии.
+    # БАГ 29.11.26 (найден регрессом probe_net_loadout_resync): restore шёл
+    # ВСЕМ игрокам, включая марионеток. Профиль ХОСТА (meteor куплен) протекал
+    # в серверные копии клиентов — сервер считал закрытые скиллы открытыми
+    # (античит-проверка «закрытый meteor» становилась ложной). Марионетка
+    # получает лоадаут ТОЛЬКО от владельца (_rpc_loadout → _apply_loadout_to).
     var session = get_node_or_null("/root/PlayerSession")
-    if session and session.has_state:
+    if session and session.has_state and local_control:
         session.restore(self)
 
-    if local_control:
-        setup_hud()
+    # ТРЁХСЛОЙНАЯ сборка (спец 05-ответ, поправка 1): ввод/камера/HUD/UI —
+    # только локальному; рэгдолл + мировые VFX — всем видимым; логика — всем.
+    # Марионетке — camera.current=false + queue_free spring_arm + тройка
+    # set_process_*input*(false). Локальному — camera.make_current().
+    PlayerBuilder.build(self)
 
-    var skill_menu = preload("res://Graphics/SkillMenu.gd").new()
-    add_child(skill_menu)
-
-    # Рэгдолл-смерть игрока (QUEUE Q26, фидбэк юзера 19.11.26: «перс просто
-    # исчезает, рэгдола нет»): компонент куклы как у врагов ада, activate() в
-    # take_damage. Скин без PhysicalBoneSimulator3D → путь куклы-манекена.
-    var rag := Node.new()
-    rag.name = "Ragdoll"
-    rag.set_script(load("res://Graphics/RagdollComponent.gd"))
-    rag.set("tint", Color(0.85, 0.9, 1.0))
-    add_child(rag)
-    
-    var action_bar = preload("res://Graphics/ActionBar.gd").new()
-    add_child(action_bar)
-
-    # AIM ASSIST (QUEUE Q29): отметка целей рядом с прицелом + честный перенос
-    # помеченной цели в каст (SpellCasterComponent._aim_context assist-first).
-    var aim_assist := Node.new()
-    aim_assist.name = "AimAssist"
-    aim_assist.set_script(load("res://Logic/AimAssistComponent.gd"))
-    add_child(aim_assist)
-
-    # Система стоек (Q16): Logic-компонент стоек, создаётся кодом (без
-    # пересборки скинов). UI подключается к его сигналам сам (ActionBar).
-    if get_node_or_null("StanceComponent") == null:
-        var stance_comp := Node.new()
-        stance_comp.name = "StanceComponent"
-        stance_comp.set_script(load("res://Logic/StanceComponent.gd"))
-        add_child(stance_comp)
-
-    # Вход-вайб стойки «Концентрация маны» (Q16 Шаг 2): вспышка у кулаков.
-    if get_node_or_null("ManaStanceVFX") == null:
-        var vfx_comp := Node.new()
-        vfx_comp.name = "ManaStanceVFX"
-        vfx_comp.set_script(load("res://Graphics/ManaStanceVFX.gd"))
-        add_child(vfx_comp)
-
-    # «Поток Гармонии» (Q16 Шаг 6): топливо/барьер/tier/рикошет/полифония.
-    if get_node_or_null("BardFlowComponent") == null:
-        var bard_comp := Node.new()
-        bard_comp.name = "BardFlowComponent"
-        bard_comp.set_script(load("res://Logic/BardFlowComponent.gd"))
-        add_child(bard_comp)
-
-    # «Пульс Битвы» (22.11.26, спец 11-ответ): вторая стойка барда — Грув
-    # 0–100 на ВСЕ действия (скиллы/сабы/движение), купол + Нота-Рикошет.
-    if get_node_or_null("BardGrooveComponent") == null:
-        var groove_comp := Node.new()
-        groove_comp.name = "BardGrooveComponent"
-        groove_comp.set_script(load("res://Logic/BardGrooveComponent.gd"))
-        add_child(groove_comp)
-
-    # Визуал Потока (Q16 Шаг 7): купол-барьер + дуги вокруг прицела.
-    if get_node_or_null("AcousticBarrierVFX") == null:
-        var dome_vfx = preload("res://Graphics/AcousticBarrierVFX.gd").new()
-        dome_vfx.name = "AcousticBarrierVFX"
-        add_child(dome_vfx)
-    if get_node_or_null("BardFlowUI") == null:
-        var flow_ui = preload("res://Graphics/BardFlowUI.gd").new()
-        flow_ui.name = "BardFlowUI"
-        add_child(flow_ui)
-
-    # HUD «Пульса Битвы» (22.11.26): пульс-кольца у прицела + дуга Грува,
-    # БЕЗ дорожек; IGNORE-оверлей (как BardFlowUI).
-    if get_node_or_null("BardGrooveUI") == null:
-        var groove_ui = preload("res://Graphics/BardGrooveUI.gd").new()
-        groove_ui.name = "BardGrooveUI"
-        add_child(groove_ui)
+    # ФИКС 1.3 (06-ответ): в сети ввод собирается в NetworkTime.before_tick_loop
+    # — ДО отката/применения состояний netfox (сигнал БЕЗ аргументов). Сбор в
+    # _physics_process шёл ПОСЛЕ перезаписи rotation.y серверным стейтом —
+    # вклад мыши терялся. В оффлайне тиков нет — остаётся _physics_process.
+    if local_control and not NetRole.is_offline():
+        # Автолоад по пути, не по имени (check_parse грузит скрипты поодиночке).
+        var ntime = get_node_or_null("/root/NetworkTime")
+        if ntime != null:
+            ntime.before_tick_loop.connect(_net_before_tick_loop)
+            _net_input_connected = true
 
 func _exit_tree():
     # Снапшот скиллов при уходе с карты (телепорт непися / меню I / смерть).
     # Дети к этому моменту вышли из дерева, но живы — ActionBar читается.
+    # Только ЛОКАЛЬНЫЙ игрок: capture у марионетки (пустой лоадаут, профиль ей
+    # не применялся) затирал бы реальный профиль хоста при уходе пира
+    # (симметрично фиксу restore в _ready, 29.11.26).
     var session = get_node_or_null("/root/PlayerSession")
-    if session:
+    if session and local_control:
         session.capture(self)
+    # ФИКС 1.3: симметричное отключение сбора ввода по сетевому тику.
+    if _net_input_connected:
+        var ntime = get_node_or_null("/root/NetworkTime")
+        if ntime != null:
+            ntime.before_tick_loop.disconnect(_net_before_tick_loop)
+        _net_input_connected = false
 
 ## Сетевой владелец персонажа (PlayerSpawner зовёт до add_child).
 func set_net_peer_id(peer_id: int) -> void:
     net_peer_id = peer_id
 
-## Цель марионетки от сервера (20 Гц). Экстраполяции нет: снапшоты идут
-## чаще, чем заметен шаг, а интерполяция сглаживает дрожание.
-## vel/on_floor — для анимации: аниматор читает velocity и is_on_floor.
-func set_net_target(pos: Vector3, yaw: float, vel: Vector3 = Vector3.ZERO,
-        on_floor: bool = true) -> void:
-    net_target_position = pos
-    net_target_yaw = yaw
-    net_velocity = vel
-    net_on_floor = on_floor
-    net_has_target = true
-
-## Плавно подтянуть марионетку к серверной цели.
-func _apply_net_target(delta: float) -> void:
-    if not net_has_target:
-        return
-    var weight: float = clampf(delta * NET_INTERP_SPEED, 0.0, 1.0)
-    global_position = global_position.lerp(net_target_position, weight)
-    rotation.y = lerp_angle(rotation.y, net_target_yaw, weight)
-    # НЕ обнуляем velocity: по нему PlayerAnimationComponent выбирает
-    # Idle/Run/Jump/Falling. Подставляем серверную скорость — анимация
-    # марионетки тогда совпадает с тем, что делает настоящий игрок.
-    velocity = net_velocity
-
-## «Стою на земле» для АНИМАЦИИ. У локального персонажа — честный
-## is_on_floor() (его обновляет move_and_slide). У марионетки move_and_slide
-## не зовётся вовсе, поэтому is_on_floor() застыл бы на значении с момента
-## спавна, и аниматор считал бы её вечно падающей → Falling вместо Idle/Run.
-## Аниматор обязан спрашивать ЭТОТ метод, а не is_on_floor() напрямую.
+## «Стою на земле» для АНИМАЦИИ. У симулируемого (владелец/сервер) — честный
+## is_on_floor() после move_and_slide (его же пишет net_on_floor в _simulate).
+## У марионетки на клиенте move_and_slide не зовётся, поэтому is_on_floor()
+## застыл бы на значении с момента спавна → Falling вместо Idle/Run. Плюс
+## net_on_floor приходит сервером как state-свойство netfox. Аниматор обязан
+## спрашивать ЭТОТ метод, а не is_on_floor() напрямую.
 func is_grounded() -> bool:
     return is_on_floor() if local_control else net_on_floor
 
@@ -352,33 +286,102 @@ func take_damage(amount: int, attacker: Node = null):
         var col = get_node_or_null("CollisionShape3D")
         if col:
             col.set_deferred("disabled", true)
-        # В сети сменой сцены управляет серверное событие: у каждого клиента
-        # своя сцена, локальный change_scene разорвал бы матч у одного игрока.
+        # Смерть — сетевое событие (PRP Фаза 3.3): MatchManager закрывает
+        # раунд, когда в чьей-то команде не осталось живых. Сигнал шлёт только
+        # сервер; в оффлайне менеджер молчит (состояние не PLAYING).
+        var nc_death = get_node_or_null("/root/NetCombat")
+        if nc_death != null and nc_death.has_method("notify_player_death"):
+            nc_death.notify_player_death(net_peer_id)
+        # Сеть: сервер own'ит смерть — он шлёт HP=0 и player_died, а затем
+        # _rpc_respawn с точкой спавна. Локальный return здесь раньше обрывал
+        # ВСЁ: респавна не было ни у хоста, ни у клиента (жалоба юзера
+        # 29.11.26 «после смерти не респавнится»).
         if not NetRole.is_offline():
             return
         await get_tree().create_timer(2.5).timeout
         get_tree().change_scene_to_file("res://Scenes/MainArena.tscn")
 
-func use_skill(skill_id: String):
+## Каст навыка. Возвращает true, если запрос/исполнение прошли. Сетевая
+## модель (спец 05-ответ, В5): клиент НЕ предсказывает каст — шлёт
+## request_cast и ждёт confirmed; полный cast_skill играет у ВСЕХ копий по
+## подтверждению; урон считает только сервер.
+func use_skill(skill_id: String) -> bool:
+    if not local_control:
+        # Марионетка не кастует по вводу: её касты исполняет сервер
+        # (NetCombat.server_cast → confirmed-презентация).
+        return false
     if not unlocked_skills.get(skill_id, false):
         # В.6.3 (вердикт спеца): никаких тихих отказов — тост в HUD.
         var ab = get_node_or_null("ActionBar")
         if ab != null and ab.has_method("show_toast"):
             ab.show_toast("Навык не изучен")
-        return
+        return false
     if skill_id == "double_jump":
-        return 
-        
-    if spell_caster and spell_caster.has_method("cast_skill"):
+        return false
+    if spell_caster == null or not spell_caster.has_method("cast_skill"):
+        return false
+
+    if NetRole.is_offline():
+        # Оффлайн: полный каст сразу (урон включён).
+        if spell_caster.has_method("cast_with_result"):
+            return bool(spell_caster.cast_with_result(skill_id))
         spell_caster.cast_skill(skill_id)
-        # Клиент: попросить сервер выполнить каст по-настоящему. Локально
-        # анимация уже играет (предсказание), но урон посчитает сервер —
-        # иначе один удар применился бы дважды и HP разъехался бы.
-        if not NetRole.is_offline() and not NetRole.is_server():
-            var nc = get_node_or_null("/root/NetCombat")
-            if nc != null and nc.has_method("request_cast"):
-                var aim := global_position + Vector3(0, 1.2, 0) - global_transform.basis.z * 10.0
-                nc.request_cast(skill_id, aim, -global_transform.basis.z)
+        return true
+
+    if NetRole.is_server():
+        # ХОСТ: свой каст — сразу авторитетное исполнение. Прицел — луч
+        # КАМЕРЫ (тот же, что строит оффлайн-контекст _aim_context):
+        # прежняя оценка от тела теряла pitch камеры и отставала yaw-ом →
+        # в сети касты летели выше/левее прицела (баг 5 юзера 28.11.26;
+        # оффлайн-ветка камерная — там бага не было). server_cast разошлёт
+        # confirmed остальным: раньше хост кастовал мимо confirmed и другие
+        # клиенты его кастов вообще не видели.
+        var nc = get_node_or_null("/root/NetCombat")
+        if nc != null and nc.has_method("server_cast"):
+            var aim := _net_camera_aim(skill_id)
+            return bool(nc.server_cast(self, skill_id, aim["point"], aim["dir"]))
+        return false
+
+    # КЛИЕНТ: предсказания нет — ждём confirmed (6–40 мс). Локальный
+    # cast_skill до подтверждения порождал двойную презентацию и фантомные
+    # касты (ввод тек марионеткам). Презентация придёт по confirmed всем.
+    # Прицел — тот же луч камеры (баг 5).
+    var nc = get_node_or_null("/root/NetCombat")
+    if nc != null and nc.has_method("request_cast"):
+        var aim := _net_camera_aim(skill_id)
+        nc.request_cast(skill_id, aim["point"], aim["dir"])
+        return true
+    return false
+
+## Прицел сетевого каста — ЛУЧ КАМЕРЫ через прицел: тот же рейкаст, что в
+## оффлайн-ветке SpellCasterComponent._aim_context (от SpringArm3D/Camera3D
+## до max_range скилла, свой RID исключён; мимо препятствий — конец луча).
+## У серверной копии камеры нет — точка/направление едут в запросе
+## (SpellCasterComponent.set_net_aim). Фолбэк для копии без камеры —
+## прежняя оценка от тела (_net_aim_estimate).
+func _net_camera_aim(skill_id: String) -> Dictionary:
+    var max_range := 40.0
+    var skill = SkillDB.get_skills().get(skill_id)
+    if skill != null and "max_range" in skill:
+        max_range = float(skill.max_range)
+    var cam = get_node_or_null("SpringArm3D/Camera3D")
+    if cam == null:
+        return {"point": _net_aim_estimate(), "dir": -global_transform.basis.z}
+    var cam_pos: Vector3 = cam.global_position
+    var fwd: Vector3 = -cam.global_transform.basis.z
+    var end := cam_pos + fwd * max_range
+    var q := PhysicsRayQueryParameters3D.create(cam_pos, end)
+    q.exclude = [get_rid()]
+    var res = get_world_3d().direct_space_state.intersect_ray(q)
+    var point: Vector3 = end
+    if res and res.has("position"):
+        point = res.position
+    return {"point": point, "dir": fwd}
+
+## Фолбэк-прицел копии без камеры (тело + 1.2 м, вперёд тела): в use_skill
+## больше не участвует — только когда камеры нет вовсе.
+func _net_aim_estimate() -> Vector3:
+    return global_position + Vector3(0, 1.2, 0) - global_transform.basis.z * 10.0
 
 ## HP с сервера (сетевой авторитет): клиент НЕ считает урон сам, а принимает
 ## присланное значение. Иначе локальные попадания расходились бы с сервером.
@@ -393,6 +396,17 @@ func apply_net_hp(hp: int, max_hp: int) -> void:
         _net_die()
 
 ## Локальная визуальная смерть по серверному HP.
+## Воскрешение по серверному событию (29.11.26, баг «после смерти не
+## респавнится»): раньше is_dying оставался true навсегда, все касты и урон
+## отклонялись, модель оставалась спрятанной. Сервер шлёт HP и точку спавна —
+## здесь только состояние игрока, позицию/коллайдер ставит PlayerSpawner.
+func respawn() -> void:
+    is_dying = false
+    player_hp = MAX_HP
+    velocity = Vector3.ZERO
+    input_locked = false
+    update_hud()
+
 func _net_die() -> void:
     is_dying = true
     var rag = get_node_or_null("Ragdoll")
@@ -409,59 +423,14 @@ func unlearn_cleanup(skill_id: String):
     if action_bar and action_bar.has_method("remove_skill"):
         action_bar.remove_skill(skill_id)
 
-## МЫШЬ: вращение камеры — сырой ввод в _input (при захвате GUI не должен
-## глотать motion: STOP-контрол под виртуальным курсором съедает события до
-## _unhandled_input — камера «умирала»). ЗАХВАТ же мыши — в _unhandled_input:
-## он срабатывает ТОЛЬКО когда клик не съеден GUI (клик по карточке телепорта/
-## ползунку F2 до капчура не дойдёт — Q24). Вариант Q24 v1 (гейт по
-## gui_get_hovered_control в _input) вечно блокировал захват — фидбэк юзера
-## 19.11.26 «мышь не фокусится в игру больше никак».
-func _input(event):
-    if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
-        return
-
-    if event is InputEventMouseMotion:
-        rotate_y(-event.relative.x * mouse_sensitivity)
-        # Pitch — только в скаляр (см. PlayerCameraRig): rotate_x по узлу в
-        # Фазе 1 работал по маппнутому базису и инвертировал управление.
-        if _cam_rig != null:
-            _cam_rig.apply_mouse(event.relative.y, mouse_sensitivity)
-
-    if event.is_action_pressed("ui_cancel"):
-        Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-
-## Клик по пустому месту (GUI его не съел) = захват мыши. Клик по живому
-## GUI-контролу (F2, карточки телепорта, HUD-слоты) до сюда не доходит.
-func _unhandled_input(event):
-    if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT \
-            and event.pressed:
-        if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED and not _gui_blocks_capture():
-            Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
-
-## true, если клик должен уйти в UI, а не в захват мыши: открыто меню
-## (скилл-меню игрока, F2-настройки) или диалог непися-телепортера
-## (группа npc_dialog_open). Hovered-эвристики не нужны: клик по живому
-## контролу сам не дойдёт до _unhandled_input.
-## Меню-I больше нет (убрано 19.11.26: перемещение — только через неписей).
+## Ввод целиком переехал в PlayerInput (LocalPlayerRig/PlayerInput, локальный
+## слой — спец 05-ответ В1/В3). Здесь остался только прокси для проб:
+## probe_mouse_gate зовёт player._gui_blocks_capture.
 func _gui_blocks_capture() -> bool:
-    var menu = get_node_or_null("SkillMenu")
-    if menu and menu.is_open:
-        return true
-    var ui = get_node_or_null("/root/SettingsMenu")
-    if ui and ui.get("is_open"):
-        return true
-    var forge = get_node_or_null("/root/SkillForgeWindow")
-    if forge and forge.get("is_open"):
-        return true
-    # Сетевое меню (F3, Фаза 1): ввод IP требует курсора.
-    var net_menu = get_node_or_null("/root/NetMenu")
-    if net_menu and net_menu.get("is_open"):
-        return true
-    # Окно телепортера-непися (NPCTeleporter живёт в сцене, не autoload):
-    # группа-флаг ставится/снимается в _open_dialog/_close_dialog.
-    if get_tree().get_first_node_in_group("npc_dialog_open"):
-        return true
-    return false
+    var pi = get_node_or_null("LocalPlayerRig/PlayerInput")
+    if pi == null:
+        return false
+    return pi.call("_gui_blocks_capture")
 
 ## В.7: поза-боб стойки — визуал, каждый кадр (не физика). Пока стойка
 ## активна, модель = база + плавная левитация (T3 Потока) + покачивание
@@ -531,35 +500,125 @@ func _process(delta: float) -> void:
         phase = float(cond.song_time) / float(cond.beat_len)
     model.position.y = _bob_base_y + _bob_lift + sin(phase * TAU) * STANCE_BOB_AMP
 
+## Диагностика ФИКС 2 (06-ответ): счётчики источников симуляции. Норма в
+## сети: dbg_sim_physics == 0, dbg_sim_rollback растёт (один _simulate на
+## тик netfox); оффлайн — наоборот. Читает probe_net_no_double_sim.
+var dbg_sim_physics := 0
+var dbg_sim_rollback := 0
+## Кэш автолоада NetworkTime (достаём по пути — см. _net_physics_factor).
+var _net_time: Node = null
+## Отложенный телепорт (warp_to): применяется в _rollback_tick на СВЕЖЕМ тике —
+## прямая запись global_position в сети затирается restore'ом ре-симуляции
+## прошлых тиков netfox (кольцо дуэли не удержалось в probe_net_duel_lag,
+## прогон 3: 1011.9 м). INF = пусто.
+var _warp_pending: Vector3 = Vector3.INF
+
 func _physics_process(delta):
-    # Чужой персонаж в сети: позицию ведёт сервер (снапшоты), локальная
-    # физика не должна с ним спорить — иначе марионетка «плывёт» и дёргается.
-    if not local_control:
-        _apply_net_target(delta)
+    # ФИКС 2.1 (06-ответ): в сети симуляция ТОЛЬКО в _rollback_tick. Двойной
+    # вызов (_physics_process + _rollback_tick) давал 2-4 move_and_slide на
+    # игрока за кадр и постоянные откаты netfox. Ввод в сети собирается в
+    # before_tick_loop (см. _ready); оффлайн — единственный сценарий здесь.
+    if NetRole.is_offline():
+        _capture_input()
+        dbg_sim_physics += 1
+        _simulate(delta)
+
+## Ре-симуляция прошлых тиков (netfox rollback, C-блок: сервер-авторитет).
+## Код тот же, что у текущего тика; ввод — из NetInputProxy, поэтому сервер
+## честно повторяет тики с тем вводом, что прислал клиент, а владелец
+## предсказывает вперёд своим локальным вводом.
+func _rollback_tick(delta: float, _tick: int, is_fresh: bool) -> void:
+    if not _net_sim_allowed():
         return
-    # Смерть (Q30, фидбэк юзера «перс падает сквозь пол»): тело заморожено —
-    # коллизия отключена, гравитация не тянет капсулу под пол, камера не ныряет.
-    if is_dying:
+    dbg_sim_rollback += 1
+    # Warp (телепорт дуэльного кольца): только на СВЕЖЕМ тике — после
+    # restore'а ре-симуляции, до _simulate, тогда запись не затирается.
+    # Клиент доезжает серверной коррекцией netfox (состояние рассылает сервер).
+    if is_fresh and _warp_pending != Vector3.INF:
+        global_position = _warp_pending
         velocity = Vector3.ZERO
+        _warp_pending = Vector3.INF
+    # ФИКС 2.2 (06-ответ): тик netfox (30 Гц) ≠ физ-тик (60 Гц). Масштаб
+    # скорости применяется ВНУТРИ _simulate вокруг move_and_slide — на входе
+    # тика он стёрся бы: на полу _simulate каждый тик ПЕРЕЗАПИСЫВАЕТ
+    # velocity.x/z из run_speed (ловили ровно ×0.5 скорости в
+    # probe_net_no_double_sim).
+    _simulate(delta)
+
+## Публичный телепорт (кольцо дуэли DuelManager). В сети — через _warp_pending
+## (см. _rollback_tick); оффлайн — прямая запись, rollback'а нет.
+func warp_to(pos: Vector3) -> void:
+    if NetRole.is_offline():
+        global_position = pos
+        velocity = Vector3.ZERO
+    else:
+        _warp_pending = pos
+
+## Factor тика netfox (физ-Гц / tickrate). Автолоад достаём по пути, не по
+## имени: check_parse грузит скрипты поодиночке, прямая ссылка на имя
+## автолоада там не компилируется (ССОТ-правило PlayerSpawner).
+##
+## ИСТОРИЯ (28.11.26, баг юзера «хост → медленный перс»): ФИКС 2.2 держал
+## константу физ-Гц/tickrate, веря «move_and_slide всегда шагает фикс.
+## физ-дельтой» — опровергнуто probe_host_cost_win.gd: из _process
+## move_and_slide шагает ДЕЛЬТОЙ КАДРА (Z-сэмплы: 0.0147 м/тик при 1.4мс
+## кадрах = v×2.0×frame_delta), при fps ≠ 60 скорость падала до 0.16x.
+## ФИКС: тик-луп в физ-контексте (project.godot netfox/time/sync_to_physics
+## =true) — move_and_slide шагает фиксированной 1/60, ре-симуляции
+## детерминированы. При sync_to_physics netfox принудительно tickrate =
+## физ-Гц → фактор = 1.0. Контекст-зависимый physics_factor netfox
+## (ticktime/process_delta) НЕ использовать: ре-симуляция в другом кадре
+## шагала бы иначе — недетерминизм истории rollback-а.
+func _net_physics_factor() -> float:
+    if _net_time == null or not is_instance_valid(_net_time):
+        _net_time = get_node_or_null("/root/NetworkTime")
+    if _net_time == null:
+        return 1.0
+    var tickrate := maxf(float(_net_time.get("tickrate")), 1.0)
+    return float(Engine.physics_ticks_per_second) / tickrate
+
+## Право на локальную симуляцию. Оффлайн — единственный перс; сервер
+## симулирует ВСЕ копии (свой перс + марионетки: ввод клиентов приходит
+## через netfox); клиент — только своего (предсказание), марионеток ведёт
+## серверное состояние (RollbackSynchronizer + TickInterpolator).
+func _net_sim_allowed() -> bool:
+    if NetRole.is_offline() or NetRole.is_server():
+        return true
+    return local_control
+
+## Ввод → данные (NetInputProxy), только владелец персонажа. Гейты (фокус
+## GUI = печать имени пресета, канал каста, свип телепорта) применяются
+## ЗДЕСЬ: серверу уходит уже «приглушённый» ввод — ему не нужно знать про
+## фокус GUI локальной машины. «Пульс Битвы» тоже здесь: это реакция на
+## сырой ввод владельца, серверу её повторять не нужно.
+func _capture_input() -> void:
+    if not local_control:
+        return
+    var proxy = get_node_or_null("NetInputProxy")
+    if proxy == null:
+        return
+    # Смерть: ввод в ноль (тело заморожено, Q30).
+    if is_dying:
+        proxy.move_dir = Vector2.ZERO
+        proxy.space = false
         return
     # Поллинг идёт мимо системы событий: пока фокус у GUI (печать имени
     # пресета) — сырой ввод игры (WASD/Space) игнорируем.
-    # Не наш персонаж (сеть): ввод не читаем — позицию ведёт авторитет.
-    var typing: bool = local_control and get_viewport().gui_get_focus_owner() != null
+    var typing: bool = get_viewport().gui_get_focus_owner() != null
     # Канал каста (метеор/гром): движение и прыжок заблокированы.
     var casting: bool = spell_caster != null and spell_caster.has_method("is_channeling") \
             and spell_caster.is_channeling()
-    # Чужой персонаж (сеть): клавиатуру не слушаем вообще — иначе на нашей
-    # машине все персонажи прыгают/бегут по одному вводу.
-    var locked: bool = typing or casting or input_locked or not local_control
-    var input_dir = Vector2.ZERO if locked else Vector2(
+    var locked: bool = typing or casting or input_locked
+    proxy.move_dir = Vector2.ZERO if locked else Vector2(
         int(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
         int(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - int(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
     )
-
-    var local_dir = Vector3(input_dir.x, 0, input_dir.y)
-
-    var space_pressed = (not locked) and Input.is_key_pressed(KEY_SPACE)
+    proxy.space = (not locked) and Input.is_key_pressed(KEY_SPACE)
+    # ФИКС 1.4 (06-ответ): НИКОГДА не читать rotation.y с тела — его каждый
+    # физкадр перезаписывает netfox-стейт. Yaw — из накопителя мыши
+    # PlayerInput. Фолбэк на rotation.y — только для голых проб без rig.
+    var pi = get_node_or_null("LocalPlayerRig/PlayerInput")
+    proxy.yaw = pi.input_yaw if pi != null else rotation.y
 
     # «Пульс Битвы» (22.11.26, спец 11-ответ): движение в бит заряжает Грув —
     # just_pressed WASD/стрелки/Space → perfect +12 / good +6 (ТЗ Блок 2).
@@ -577,6 +636,33 @@ func _physics_process(delta):
             if (cur & ~_groove_prev_keys) != 0:  # появилась новая нажатая клавиша
                 bgm.evaluate_action("move")
             _groove_prev_keys = cur
+
+## Сбор ввода по сетевому тику (ФИКС 1.3, 06-ответ): netfox зовёт ПЕРЕД
+## откатом/применением состояний. Сигнал before_tick_loop — БЕЗ аргументов.
+func _net_before_tick_loop() -> void:
+    _capture_input()
+
+## Симуляция одного тика движения (текущий — из _physics_process, прошлые —
+## из _rollback_tick). Ввод читается ИЗ NetInputProxy (данные), не из Input:
+## сервер и предсказание идут по одному коду. Сервер так же симулирует и
+## марионеток — ввод тех приходит ему через rollback.
+func _simulate(delta: float) -> void:
+    # Смерть (Q30, фидбэк юзера «перс падает сквозь пол»): тело заморожено —
+    # коллизия отключена, гравитация не тянет капсулу под пол, камера не ныряет.
+    if is_dying:
+        velocity = Vector3.ZERO
+        return
+    var proxy = get_node_or_null("NetInputProxy")
+    var input_dir: Vector2 = proxy.move_dir if proxy != null else Vector2.ZERO
+    var space_pressed: bool = proxy.space if proxy != null else false
+    # Yaw тела — ВВОД владельца (ФИКС 1, 06-ответ): угол копит PlayerInput.
+    # input_yaw, сюда он приходит через proxy.yaw. Тело НИКЕМ больше не
+    # крутится напрямую — только здесь, на сим-тике; на сервере это
+    # авторитетное применение yaw клиента.
+    if proxy != null:
+        rotation.y = proxy.yaw
+
+    var local_dir = Vector3(input_dir.x, 0, input_dir.y)
 
     # Эфирный захват (Q48): пока нить активна, физика тела — у TetherSwingComponent
     # (перезапись velocity ходьбой убила бы маятник/зип, ТЗ §4.1). Мышь свободна —
@@ -598,6 +684,7 @@ func _physics_process(delta):
                 _landed_hvel = _air_hvel
                 _was_airborne = false
             was_space_pressed = space_pressed
+            net_on_floor = is_on_floor()
             _update_camera_pivot()
             return
 
@@ -702,7 +789,18 @@ func _physics_process(delta):
         move_and_slide()
         _update_camera_pivot()
         return
+    # ФИКС 2.2 (06-ответ): тик покрывает 1/30 с, move_and_slide шагает по
+    # константной физ-дельте 1/60 (Godot сам: «calling from _process as well
+    # as from _physics_process») → скорость ×2 только на время вызова.
+    # Поле velocity остаётся честным (m/s) — netfox-стейт и предсказание
+    # клиента едут по одинаковым сырым значениям.
+    var mf := 1.0 if NetRole.is_offline() else _net_physics_factor()
+    velocity *= mf
     move_and_slide()
+    velocity /= mf
+    # Для АНИМАЦИИ марионетки: на сервере это честный is_on_floor симуляции,
+    # он уходит клиенту как state-свойство netfox (is_grounded() его читает).
+    net_on_floor = is_on_floor()
     _update_camera_pivot()
 
 ## Q44-R: пивот камеры и фазовый перенос через порталы вынесены в

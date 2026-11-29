@@ -1,7 +1,7 @@
 extends Area3D
 
-## Q49: слой 8 = хитбоксы желе (Logic/JellyHitbox.gd) — снаряд ловит их
-## контактом (Area3D дефолт-маска 1 софтбоди/хитбокс не видел).
+## Q49: слой HURTBOXES (бит 8) = хитбоксы желе (Logic/JellyHitbox.gd) —
+## снаряд ловит их контактом (Area3D дефолт-маска 1 софтбоди/хитбокс не видел).
 ## Назначается в _ready (в теле класса — Parse Error).
 
 # Снизил скорость шаровой молнии до 6 м/с
@@ -36,7 +36,7 @@ func set_caster(c: Node3D):
     caster = c
 
 func _ready():
-    collision_mask = 1 | 8
+    collision_mask = PhysicsLayers.MASK_PROJECTILE
     body_entered.connect(_on_body_entered)
     base_scale = scale
 
@@ -163,27 +163,34 @@ func _on_body_entered(body: Node):
     if body == caster or shrinking:
         return
 
-    if body.has_method("take_damage"):
+    # Фаза 3: урон снаряда считает ТОЛЬКО сервер/оффлайн (как у игрока
+    # take_damage) — клиентские копии ProjectileManager безвредны.
+    if NetCombatAPI.damage_enabled() and body.has_method("take_damage"):
         # Q16 Шаг 6: meta-override урона (Нота-Рикошет Потока Барда) —
         # pooled-сцена шарится, урон живёт в meta до pooled_reset.
         var dmg: int = damage
         var refl := has_meta("is_reflected")
         if has_meta("override_damage"):
             dmg = int(get_meta("override_damage"))
-        # Сигнатуры take_damage разнятся: PlayerController — (amount),
-        # HealthComponent/HellEnemyBase — (amount, impulse_dir). Вызываем
-        # по фактическому числу аргументов метода (иначе молния бота в
-        # игрока = SCRIPT ERROR и урон не применяется).
+        # Сигнатуры take_damage разнятся: PlayerController — (amount,
+        # attacker: Node), HealthComponent/HellEnemyBase — (amount,
+        # impulse_dir: Vector3, ...). Диспатч по ТИПУ второго параметра —
+        # число аргументов их не различает, урон в игрока = SCRIPT ERROR.
         var _td_args: int = 1
+        var _td_second_vector := false
         for m in body.get_method_list():
             if m.name == "take_damage":
                 _td_args = m.args.size()
+                if _td_args >= 2:
+                    _td_second_vector = m.args[1].type == TYPE_VECTOR3
                 break
-        if _td_args >= 4 and refl:
+        if _td_args >= 4 and refl and _td_second_vector:
             # Гвард пинг-понга ТЗ: рикошет летит с is_reflected=true.
             body.take_damage(dmg, current_velocity, caster, true)
-        elif _td_args >= 2:
+        elif _td_second_vector:
             body.take_damage(dmg, current_velocity)
+        elif _td_args >= 2:
+            body.take_damage(dmg, caster)
         else:
             body.take_damage(dmg)
 

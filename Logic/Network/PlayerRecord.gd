@@ -76,3 +76,21 @@ func apply_to(player: Node) -> void:
 				us[sid] = unlocked_skills[sid]
 	if player.get("skill_points") != null:
 		player.set("skill_points", skill_points)
+	# БАГ 29.11.26 «при подключении пропадают умения с нижней панели»:
+	# restore применял только unlocked_skills/SP — equipped_bar НЕ ехал,
+	# а PlayerSpawner._ensure_local_loadout видел has_state и пропускал
+	# дефолт. Итог: слоты ActionBar пустые при входе в сеть.
+	# PlayerSession.capture снимает bar ДО queue_free старого игрока — здесь
+	# кладём его обратно в свежего. set_skill(id) — единственный легальный
+	# способ наполнить слот (ActionBar.gd:304), пустая строка = слот пуст.
+	var bar_node := player.get_node_or_null("ActionBar")
+	if bar_node != null and not equipped_bar.is_empty():
+		var slots = bar_node.get("slots")
+		if slots is Array:
+			for i in (slots as Array).size():
+				var sid := "" if i >= equipped_bar.size() else str(equipped_bar[i])
+				var slot_node = slots[i]
+				if slot_node is Node:
+					(slot_node as Node).call("set_skill", sid)
+				elif slots[i] is Dictionary:
+					(slots[i] as Dictionary)["skill_id"] = sid

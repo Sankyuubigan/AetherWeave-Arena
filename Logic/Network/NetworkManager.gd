@@ -1,7 +1,8 @@
 extends Node
 ## Единая точка сетевой жизни (SPEC §2.7): хост/коннект/дисконнект, режим
-## матча, реестр игроков. Фаза 1: ТОЛЬКО ENet-транспорт для теста пинга
-## (Steam-лобби — следующий шаг, интерфейс уже разделён).
+## матча, реестр игроков. Транспорт за интерфейсом (PRP Шаг 6.1): ENet/IP —
+## ENetTransport, Steam-лобби — SteamTransport (Шаг 6.2). Меню и спавнер
+## о конкретном транспорте не знают.
 ##
 ## Инвариант ролей: этот узел НЕ решает «кто локальный игрок» — это делает
 ## NetRole по peer_id. Здесь только транспорт и состояние матча.
@@ -16,10 +17,19 @@ signal server_disconnected()
 signal peer_joined(peer_id: int)
 signal peer_left(peer_id: int)
 signal match_mode_changed(mode: int)
+## ФИКС 4.2 (06-ответ): сеть полностью остановлена (leave() хоста). Слушатели
+## (MatchManager, PlayerSpawner) чистят состояние матча и переспавнивают
+## оффлайн-персонажа. server_disconnected — отдельный сигнал для клиента.
+signal network_stopped()
+## В3 (ССОТ «24.11.26 Кооператив (сеть).md»): запись игрока обновлена
+## (регистрация/лоадаут/статистика). UI может перерисовать список.
+signal profile_updated(peer_id: int)
 
 const DEFAULT_PORT := 7777
 const MAX_CLIENTS := 8
 const SERVER_PEER_ID := 1
+const TRANSPORT_ENET := "enet"
+const TRANSPORT_STEAM := "steam"
 
 ## Режим текущего матча. В оффлайне — кооп.
 var match_mode: int = MatchTypes.GameMode.COOP_PVE
@@ -31,12 +41,20 @@ var server_address: String = ""
 var host_peer_id: int = 0
 
 var _is_hosting := false
+## Активный транспорт (PRP Шаг 6.1): ENet или Steam. null = оффлайн.
+var _transport: NetworkTransport = null
 ## Пинг: peer_id -> мс (RTT). -1 = ещё не измерен.
 var _pings: Dictionary = {}
 var _ping_sent: Dictionary = {}
 var _last_ping_at: int = 0
 const PING_INTERVAL_MS := 1000
 const PING_TIMEOUT_MS := 5000
+
+## В3: рантайм-реестр записей по peer_id (SSOT профиля). Геймплей читает
+## get_player_record() — без «if offline» по коду; оффлайн-фолбэк —
+## PlayerSession.record (наш профиль). Наполняют: сервер после валидации
+## лоадаута (NetCombat._rpc_loadout) и PlayerSession (свой, оффлайн).
+var _records: Dictionary = {}
 
 func _ready() -> void:
 	# Автолоад: переживает смену сцен, поэтому сигналы дерева подписываем один раз.
@@ -107,58 +125,76 @@ func _process(_delta: float) -> void:
 
 ## ── Хостинг ────────────────────────────────────────────────────────────────
 
-## Поднять сервер (listen-сервер: хост сам тоже играет).
+## Поднять сервер по ENet/IP (listen-сервер: хост сам тоже играет).
 func host_game(port: int = DEFAULT_PORT, mode: int = MatchTypes.GameMode.COOP_PVE) -> Error:
 	if not NetRole.is_offline():
 		push_warning("[Net] host_game: уже в сети, сначала leave()")
 		return ERR_ALREADY_IN_USE
-	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(port, MAX_CLIENTS)
+	var t := _make_transport(TRANSPORT_ENET)
+	return _adopt_host(t, t.host(port), port, mode)
+
+
+## Поднять сервер через Steam-лобби (PRP Шаг 6.2). Лобби создаётся
+## АСИНХРОННО (сигнал lobby_created), поэтому это корутина — меню ждёт.
+## Возвращает OK, когда peer привязан к лобби; id лобби — get_lobby_id().
+func host_game_steam(mode: int = MatchTypes.GameMode.COOP_PVE) -> Error:
+	if not NetRole.is_offline():
+		push_warning("[Net] host_game_steam: уже в сети, сначала leave()")
+		return ERR_ALREADY_IN_USE
+	var t := _make_transport(TRANSPORT_STEAM)
+	var err := t.host(DEFAULT_PORT)
 	if err != OK:
-		push_error("[Net] create_server(%d) → %s" % [port, error_string(err)])
 		return err
-	# Сжатие диапазонным кодером — обязательно (SPEC §2.5): без него
-	# ENet шлёт float'ы как есть, трафик в 2–3 раза выше.
-	peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
-	multiplayer.multiplayer_peer = peer
-	_is_hosting = true
-	host_port = port
-	host_peer_id = SERVER_PEER_ID
-	_set_mode(mode)
-	print("[Net] сервер поднят на порту %d, режим %s" % [port, _mode_name(mode)])
-	server_started.emit(port)
-	return OK
+	# Корутина транспорта: готовность лобби или отказ (таймаут).
+	var lobby: int = await t.wait_lobby()
+	if lobby <= 0:
+		push_error("[Net] Steam-лобби не создалось (таймаут/отказ)")
+		return ERR_CANT_CREATE
+	return _adopt_host(t, OK, 0, mode)
+
 
 ## Подключиться к хосту по IP (тест пинга между городами — проброс порта/VPN).
 func join_game(address: String, port: int = DEFAULT_PORT) -> Error:
 	if not NetRole.is_offline():
 		push_warning("[Net] join_game: уже в сети, сначала leave()")
 		return ERR_ALREADY_IN_USE
-	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_client(address, port)
-	if err != OK:
-		push_error("[Net] create_client(%s:%d) → %s" % [address, port, error_string(err)])
-		return err
-	peer.host.compress(ENetConnection.COMPRESS_RANGE_CODER)
-	multiplayer.multiplayer_peer = peer
-	server_address = address
-	host_port = port
-	_is_hosting = false
-	print("[Net] подключаюсь к %s:%d" % [address, port])
-	return OK
+	var t := _make_transport(TRANSPORT_ENET)
+	return _adopt_join(t, t.join(address, port), address, port)
+
+
+## Подключиться к Steam-лобби по id (address = lobby_id, PRP Шаг 6.2).
+func join_game_steam(lobby_id: String) -> Error:
+	if not NetRole.is_offline():
+		push_warning("[Net] join_game_steam: уже в сети, сначала leave()")
+		return ERR_ALREADY_IN_USE
+	var t := _make_transport(TRANSPORT_STEAM)
+	return _adopt_join(t, t.join(lobby_id, 0), lobby_id, 0)
+
 
 ## Выйти в оффлайн (закрыть сервер/отключиться).
 func leave() -> void:
 	if NetRole.is_offline():
 		return
-	multiplayer.multiplayer_peer.close()
+	_drop_transport()
 	multiplayer.multiplayer_peer = null
 	_is_hosting = false
 	host_peer_id = 0
 	server_address = ""
+	_records.clear()  # В3: записи сессии не переживают выход в оффлайн
+	# ФИКС 4.2 (06-ответ): сигнал ПОСЛЕ сброса пира — слушатели видят оффлайн.
+	network_stopped.emit()
 	print("[Net] вышли в оффлайн")
 
 ## ── Состояние ──────────────────────────────────────────────────────────────
+
+## id активного транспорта ("enet"/"steam"), оффлайн — "".
+func transport_id() -> String:
+	return _transport.transport_id() if _transport != null else ""
+
+
+## id лобби текущего матча (Steam-хост передаёт его другу), не в Steam — "".
+func get_lobby_id() -> String:
+	return _transport.get_lobby_id() if _transport != null else ""
 
 func is_hosting() -> bool:
 	return _is_hosting
@@ -166,6 +202,23 @@ func is_hosting() -> bool:
 ## Идёт ли реальная сетевая сессия (не оффлайн-сингл).
 func is_networked() -> bool:
 	return not NetRole.is_offline()
+
+## В3: запись игрока по peer_id (SSOT профиля). Порядок: реестр сессии →
+## свой профиль (PlayerSession, оффлайн/локальный хост). null = незнакомый
+## peer — вызывающий решает сам (обычно берёт дефолт PlayerRecord.new()).
+func get_player_record(peer_id: int) -> PlayerRecord:
+	if _records.has(peer_id):
+		return _records[peer_id]
+	var ps := get_node_or_null("/root/PlayerSession")
+	if ps != null and int(ps.record.peer_id) == peer_id:
+		return ps.record
+	return null
+
+## В3: зарегистрировать/обновить запись пира (сервер после валидации
+## лоадаута; PlayerSession — свой оффлайн-профиль).
+func set_player_record(peer_id: int, rec: PlayerRecord) -> void:
+	_records[peer_id] = rec
+	profile_updated.emit(peer_id)
 
 ## Список peer_id всех подключённых (на сервере — включая себя).
 func get_peer_ids() -> Array[int]:
@@ -197,6 +250,11 @@ func get_peer_ping(peer_id: int) -> int:
 ## Периодический замер пинга (зовётся из _process автолоада).
 func _pump_ping() -> void:
 	if not is_networked():
+		return
+	# ФИКС 5.2 (06-ответ): пир в процессе подключения/сброса — RPC по нему
+	# шумел «No multiplayer peer is assigned» в логе.
+	var peer := multiplayer.multiplayer_peer
+	if peer == null or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
 		return
 	var now := Time.get_ticks_msec()
 	for id in _ping_sent.keys():
@@ -241,9 +299,11 @@ func get_net_stats() -> Dictionary:
 		"hosting": _is_hosting,
 		"mode": match_mode,
 		"mode_name": _mode_name(match_mode),
+		"transport": transport_id(),
 		"peers": get_peer_ids(),
 		"port": host_port,
 		"address": server_address,
+		"lobby_id": get_lobby_id(),
 	}
 	if is_networked():
 		var pings := {}
@@ -253,6 +313,47 @@ func get_net_stats() -> Dictionary:
 	return stats
 
 ## ── Внутреннее ─────────────────────────────────────────────────────────────
+
+## Фабрика транспорта (PRP Шаг 6.1): NetworkManager знает только интерфейс.
+func _make_transport(id: String) -> NetworkTransport:
+	if id == TRANSPORT_STEAM:
+		return SteamTransport.new()
+	return ENetTransport.new()
+
+
+## Общая «приёмка» хоста: peer готов, назначаем и включаем состояние.
+func _adopt_host(t: NetworkTransport, err: int, port: int, mode: int) -> Error:
+	if err != OK:
+		return err
+	multiplayer.multiplayer_peer = t.get_peer()
+	_transport = t
+	_is_hosting = true
+	host_port = port
+	host_peer_id = SERVER_PEER_ID
+	_set_mode(mode)
+	print("[Net] сервер поднят (%s), порт %d, режим %s" % [t.transport_id(), port, _mode_name(mode)])
+	server_started.emit(port)
+	return OK
+
+
+## Общая «приёмка» подключения клиента.
+func _adopt_join(t: NetworkTransport, err: int, address: String, port: int) -> Error:
+	if err != OK:
+		return err
+	multiplayer.multiplayer_peer = t.get_peer()
+	_transport = t
+	server_address = address
+	host_port = port
+	_is_hosting = false
+	print("[Net] подключаюсь (%s): %s" % [t.transport_id(), address])
+	return OK
+
+
+func _drop_transport() -> void:
+	if _transport != null:
+		_transport.close()
+		_transport = null
+
 
 func _set_mode(mode: int) -> void:
 	if match_mode == mode:
@@ -274,6 +375,7 @@ func _on_peer_connected(peer_id: int) -> void:
 
 func _on_peer_disconnected(peer_id: int) -> void:
 	print("[Net] отключился пир %d" % peer_id)
+	_records.erase(peer_id)  # В3: запись пира сессии больше не нужна
 	peer_left.emit(peer_id)
 
 func _on_connected_to_server() -> void:
@@ -284,11 +386,13 @@ func _on_connected_to_server() -> void:
 
 func _on_connection_failed() -> void:
 	print("[Net] НЕ удалось подключиться к %s:%d" % [server_address, host_port])
+	_drop_transport()
 	multiplayer.multiplayer_peer = null
 	connection_failed.emit()
 
 func _on_server_disconnected() -> void:
 	print("[Net] сервер закрыл соединение")
+	_drop_transport()
 	multiplayer.multiplayer_peer = null
 	_is_hosting = false
 	server_disconnected.emit()
