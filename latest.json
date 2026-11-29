@@ -1,0 +1,11 @@
+{
+    "version":  "0.1.0",
+    "notes":  "Release 0.1.0",
+    "pub_date":  "2026-11-29T04:04:54Z",
+    "platforms":  {
+                      "windows-x86_64":  {
+                                             "signature":  "",
+                                             "url":  "https://github.com/Sankyuubigan/AetherWeave-Arena/releases/download/v0.1.0/ArenaGame_Setup.exe"
+                                         }
+                  }
+}

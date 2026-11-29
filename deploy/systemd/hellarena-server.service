@@ -1,0 +1,30 @@
+[Unit]
+Description=HellArena dedicated server (Godot 4, ENet 7777/udp)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Пользователь без прав root и без shell-доступа:
+#   sudo useradd -r -s /usr/sbin/nologin -d /opt/hellarena hellarena
+User=hellarena
+Group=hellarena
+WorkingDirectory=/opt/hellarena
+# Аргументы ПОСЛЕ `--` читает NetworkManager._apply_cli_args
+# (OS.get_cmdline_user_args). Сервер поднимается автолоадом без UI.
+ExecStart=/opt/hellarena/ArenaServer.x86_64 --headless -- --server --port=7777 --mode=pvpve
+Restart=on-failure
+RestartSec=5
+# Дедик не должен съедать весь диск логами: Godot пишет в stdout → journald.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hellarena-server
+
+# Лёгкая защита от «сервер вешает машину»: лимиты процесса.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

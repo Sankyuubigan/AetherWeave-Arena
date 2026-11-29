@@ -16,6 +16,13 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 config/name="3D Arena Game"
 config/description="A 3D arena game prototype with magic combat"
+config/version="0.1.0"
+; Две РАЗНЫЕ иконки Windows (дока Godot 4.8, Changing application icon for Windows):
+; windows_native_icon = иконка в ПАНЕЛИ ЗАДАЧ (жалоба юзера 29.11.26);
+; config/icon = фолбэк, если в export preset не задан application/icon.
+; Файл .ico содержит все требуемые размеры 16/32/48/64/128/256.
+config/windows_native_icon="res://Graphics/icon_arena.ico"
+config/icon="res://Graphics/icon_arena.png"
 run/main_scene="res://Scenes/MainArena.tscn"
 config/features=PackedStringArray("4.8")
 
@@ -43,19 +50,64 @@ NetworkEvents="*res://addons/netfox/network-events.gd"
 NetworkPerformance="*res://addons/netfox/network-performance.gd"
 NetworkManager="*res://Logic/Network/NetworkManager.gd"
 NetMenu="*res://Graphics/NetMenu.gd"
+UpdaterMenu="*res://Graphics/UpdaterMenu.gd"
+MatchManager="*res://Logic/Match/MatchManager.gd"
 PlayerSpawner="*res://Logic/Network/PlayerSpawner.gd"
 NetCombat="*res://Logic/Network/NetCombat.gd"
+LagCompensation="*res://Logic/Network/LagCompensation.gd"
+ProjectileManager="*res://Logic/Network/ProjectileManager.gd"
+DuelManager="*res://Logic/Network/DuelManager.gd"
+EnemyNetSync="*res://Logic/Network/EnemyNetSync.gd"
 
 [display]
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
+; Баг 7 (юзер 28.11.26 «фпс 60 и выше не поднимается, раньше был 200»):
+; Godot по умолчанию включает vsync → fps жёстко равен частоте монитора
+; (60-Гц режим давал ровно 60 при панели 199 Гц; движок сам выдаёт 650-720).
+; Частоту монитора игра менять не может (такого API в DisplayServer нет) —
+; а vsync это наш выбор: выключен = свободный fps, тумблер в F2 включит назад.
+window/vsync/vsync_mode=0
+
+; 29.11.26 (вердикт юзера: «фпс 700 — зачем так много, почему не 200?»):
+; без лимита движок рендерил 700-940 кадров/с при панели 199 Гц — лишние
+; кадры не попадают на экран, только греют GPU. Дефолт 200 = с запасом под
+; 199 Гц. Настройка в F2 меняет Engine.max_fps и пишет settings.cfg.
+window/max_fps=200
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="enemies"
+3d_physics/layer_3="player_body"
+3d_physics/layer_4="hurtboxes"
+3d_physics/layer_5="projectiles"
+3d_physics/layer_6="interactables"
+3d_physics/layer_7="nav_blockers"
+3d_physics/layer_8="reserved"
+
+[netfox]
+
+; Тик-луп в физ-контексте (28.11.26, баг «хост → медленный перс»): из
+; _process move_and_slide шагает дельтой кадра, а не 1/60 — при fps > 60
+; скорость падала до 0.16x. При sync_to_physics=true netfox игнорирует
+; time/tickrate и принудительно tickrate = физ-Гц (60).
+time/tickrate=30
+time/sync_to_physics=true
 
 [physics]
 
+common/physics_ticks_per_second=60
 common/physics_interpolation=true
 
 [rendering]
 
 textures/decals/filter=5
 occlusion_culling/use_occlusion_culling=true
+
+[update]
+
+repo="Sankyuubigan/AetherWeave-Arena"
+latest_url="https://raw.githubusercontent.com/Sankyuubigan/AetherWeave-Arena/main/latest.json"
+pubkey=""
