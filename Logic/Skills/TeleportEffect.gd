@@ -144,13 +144,14 @@ func _drop_pose(u: float, player: Node3D, top_y: float, target: Vector3) -> void
 ## Запись позиции тела свипа. Сеть (баг юзера 28.11.26 «телепорт резко
 ## откатывает назад»): прямой set global_position вне свежего тика перебивается
 ## restore'ом ре-симуляции netfox → позицию ведём через warp-буфер контроллера
-## _warp_pending — он применяется в _rollback_tick на СВЕЖЕМ тике и попадает
-## в историю rollback-а (тот же паттерн, что warp_to дуэльного кольца).
-## Марионетка (не authority) — не пишем вовсе: её позицию ведёт владелец
-## своим свипом + sync. Оффлайн — прямая запись, rollback-а нет.
+## _warp_pending — он применяется в _rollback_tick и попадает в историю
+## rollback-а (карта _warp_by_tick делает варп детерминированным при повторе).
+## БАГ 29.11.26 (гейт probe_net_teleport): authority у КОРНЯ игрока = сервер
+## (PlayerBuilder ставит peer-владельца только на NetInputProxy), поэтому гейт
+## `is_multiplayer_authority()` молча резал свип СВОЕГО тела у клиента. Запись
+## делает тот, кто исполняет эффект: владелец/сервер — через warp-буфер,
+## марионетка на клиенте — прямая запись (presentation, сервер поправит).
 func _drive_position(player: Node3D, pos: Vector3) -> void:
-    if not player.is_multiplayer_authority():
-        return
     if "_warp_pending" in player and not NetRole.is_offline():
         player.set("_warp_pending", pos)
     else:

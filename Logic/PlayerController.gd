@@ -511,7 +511,13 @@ var _net_time: Node = null
 ## прямая запись global_position в сети затирается restore'ом ре-симуляции
 ## прошлых тиков netfox (кольцо дуэли не удержалось в probe_net_duel_lag,
 ## прогон 3: 1011.9 м). INF = пусто.
+## БАГ 29.11.26 «avarп откатывает назад»: одноразовый _warp_pending терялся —
+## netfox ре-симулировал тик варпа из истории, restore возвращал позицию ДО
+## варпа, а повторно флаг уже не применялся (гейт: серверная копия доезжала
+## Δxz=12 м и возвращалась в спавн). Поэтому варп пишется ещё и в карту ПО
+## ТИКАМ (_warp_by_tick) — детерминирован при ре-симуляции того же тика.
 var _warp_pending: Vector3 = Vector3.INF
+var _warp_by_tick: Dictionary = {}  # int tick -> Vector3
 
 func _physics_process(delta):
     # ФИКС 2.1 (06-ответ): в сети симуляция ТОЛЬКО в _rollback_tick. Двойной
@@ -531,13 +537,22 @@ func _rollback_tick(delta: float, _tick: int, is_fresh: bool) -> void:
     if not _net_sim_allowed():
         return
     dbg_sim_rollback += 1
-    # Warp (телепорт дуэльного кольца): только на СВЕЖЕМ тике — после
+    # Warp (телепорт дуэльного кольца): применяется в rollback-тике — после
     # restore'а ре-симуляции, до _simulate, тогда запись не затирается.
-    # Клиент доезжает серверной коррекцией netfox (состояние рассылает сервер).
-    if is_fresh and _warp_pending != Vector3.INF:
-        global_position = _warp_pending
-        velocity = Vector3.ZERO
+    # БАГ 29.11.26: раньше только на is_fresh и одноразово — серверная копия
+    # доезжала до точки, но ре-симуляция прошлого тика возвращала её в спавн
+    # (гейт teleport: max_Δxz=12 м, финальная позиция x=0). Теперь карта по
+    # тикам делает тот же варп и при повторной симуляции этого же тика.
+    var warp: Vector3 = Vector3.INF
+    if _warp_by_tick.has(_tick):
+        warp = _warp_by_tick[_tick]
+    elif is_fresh and _warp_pending != Vector3.INF:
+        warp = _warp_pending
+        _warp_by_tick[_tick] = warp
         _warp_pending = Vector3.INF
+    if warp != Vector3.INF:
+        global_position = warp
+        velocity = Vector3.ZERO
     # ФИКС 2.2 (06-ответ): тик netfox (30 Гц) ≠ физ-тик (60 Гц). Масштаб
     # скорости применяется ВНУТРИ _simulate вокруг move_and_slide — на входе
     # тика он стёрся бы: на полу _simulate каждый тик ПЕРЕЗАПИСЫВАЕТ
@@ -553,6 +568,12 @@ func warp_to(pos: Vector3) -> void:
         velocity = Vector3.ZERO
     else:
         _warp_pending = pos
+        # Привязка к тику только для СВЕЖЕГО warp_to: сервер/владелец зовёт
+        # warp_to вне rollback-тика (из игрового кода). Повторная ре-симуляция
+        # этого тика получит ту же точку из _warp_by_tick.
+        var nt = get_node_or_null("/root/NetworkTime")
+        if nt != null:
+            _warp_by_tick[int(nt.get("tick"))] = pos
 
 ## Factor тика netfox (физ-Гц / tickrate). Автолоад достаём по пути, не по
 ## имени: check_parse грузит скрипты поодиночке, прямая ссылка на имя
