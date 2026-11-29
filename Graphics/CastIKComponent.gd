@@ -52,8 +52,15 @@ func _process(_delta: float) -> void:
 		return
 	if _provider.is_valid():
 		var t: Node3D = _targets.get(_active_side)
-		if t:
-			t.global_position = _provider.call()
+		if t == null or not is_instance_valid(t) or not t.is_inside_tree():
+			# ФИКС 5.1 (06-ответ): цель вне дерева/мертва (скелет старой модели
+			# отсоединён при переспавне) — гасим окно, записи в мёртвую ссылку нет.
+			# КЛЮЧ НЕ СТИРАЕМ: begin() сверяется с _bones, а цель берёт из
+			# _targets; стирание одного без другого давало KeyError 'Right'
+			# (поймано probe_net_loadout_resync).
+			_active_side = ""
+			return
+		t.global_position = _provider.call()
 	if _w > 0.0:
 		_solve(_active_side, _w)
 
@@ -67,7 +74,11 @@ func begin(side: String, aim_provider: Callable, duration: float) -> void:
 	_kill_fade()
 	_window.stop()
 	_w = 1.0
-	var t: Node3D = _targets[side]
+	var t: Node3D = _targets.get(side)
+	if t == null or not is_instance_valid(t) or not t.is_inside_tree():
+		# Цель вне дерева — окно не открываем (иначе пишем в мёртвую ссылку).
+		_active_side = ""
+		return
 	t.global_position = aim_provider.call()
 	if duration > 0.0:
 		_window.start(duration)

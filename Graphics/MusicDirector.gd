@@ -81,7 +81,10 @@ func _process(delta):
     if sname != _map and TRACKS.has(sname):
         _map = sname
         _event("music_switch:" + sname)
-        _switch_bg(load(TRACKS[sname]))
+        # Дедик-сборка идёт без Audio/Music (порт <150 МБ) — load() даст null.
+        var track := load(TRACKS[sname])
+        if track != null:
+            _switch_bg(track)
     if _combat_pending:
         _try_start_combat(delta)
     if _combat_left > 0.0:

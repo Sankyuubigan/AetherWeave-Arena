@@ -9,7 +9,10 @@ extends Node
 
 const MAX_ALIVE := 64
 const RISE_TIME := 0.85
-const RISE_HEIGHT := 1.3
+## Подъём цифры: 1.3 м уводил её высоко над жертвой (вместе с оффсетом 2.2
+## цифра «на прицеле, намного выше» — баг 4 юзера 28.11.26); 0.6 читается,
+## но не закрывает прицел.
+const RISE_HEIGHT := 0.6
 const LIFETIME := 1.1
 
 var _alive: int = 0

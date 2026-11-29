@@ -98,6 +98,27 @@ func _ground_position(body: Node3D) -> Vector3:
 			return body.global_position + Vector3(0.0, cs.position.y - cap.height * 0.5, 0.0)
 	return body.global_position
 
+## Убрать следы смерти перед воскрешением (серверный респавн 29.11.26):
+## убрать все куклы-трупы и вернуть скелет из физики в анимацию.
+func clear() -> void:
+	var body := get_parent() as Node3D
+	if body != null:
+		# Трупы спавнятся в current_scene без привязки к владельцу, поэтому
+		# убираем ВСЕ (респавн — событие редкое, чужие трупы тоже пора убрать).
+		var tree := get_tree()
+		if tree != null and tree.current_scene != null:
+			for d in tree.current_scene.find_children("*", "RigidBody3D", true, false):
+				if d.name.begins_with("Ragdoll"):
+					d.queue_free()
+		# Восстанавливаем ТОЛЬКО симуляцию костей. AnimationPlayer у игрока
+		# управляется внешним AnimationTree: ap.play() без имени запускал
+		# пустую анимацию «» и сыпал ERROR: Animation not found (поймано гейтом).
+		var sim := _find_simulator(body)
+		if sim != null and _sim_has_bones(sim):
+			sim.physical_bones_stop_simulation()
+		for at in body.find_children("*", "AnimationTree", true, false):
+			at.active = true
+
 func _find_simulator(node: Node) -> PhysicalBoneSimulator3D:
 	if node is PhysicalBoneSimulator3D:
 		return node

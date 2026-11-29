@@ -213,6 +213,10 @@ func _on_load(index: int) -> void:
 	menu.refresh_sp()
 	menu.refresh_grid()
 	refresh()
+	# ФИКС 3.5 (06-ответ): пресет загружен ПОСЛЕ спавна — сервер обязан узнать
+	# новый лоадаут немедленно (раньше он оставался со спавна с пустым списком).
+	if player.has_signal("loadout_changed"):
+		player.loadout_changed.emit()
 
 func _on_delete(index: int) -> void:
 	var presets: Array = _load_file()

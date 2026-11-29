@@ -16,6 +16,17 @@ var _sfx_label: Label
 var _music_slider: HSlider
 var _music_label: Label
 var _quality_option: OptionButton
+## V-Sync (баг 7, юзер 28.11.26 «фпс 60 и выше не поднимается, раньше был 200»):
+## vsync, включённый по умолчанию, привязывает fps к частоте монитора (60 Гц →
+## ровно 60). Дефолт проекта теперь ВЫКЛ (display/window/vsync/vsync_mode=0),
+## тумблер здесь — вернуть при tearing. Персист: settings.cfg секция [display].
+var _vsync_check: CheckButton
+var vsync_enabled: bool = false
+## Лимит ФПС (вердикт юзера 29.11.26 «700 — зачем так много, почему не 200?»):
+## 0 = без лимита, остальное — Engine.max_fps. Дефолт 200 (панель 199 Гц).
+var _fps_option: OptionButton
+var max_fps: int = 200
+const FPS_PRESETS: Array[int] = [60, 120, 200, 300, 0]
 var _aim_slider: HSlider
 var _aim_label: Label
 ## Q16 Шаг 5: громкость Барда + компенсация задержки звука + калибровка.
@@ -42,6 +53,8 @@ const GraphicsQualityScript = preload("res://Graphics/GraphicsQuality.gd")
 func _ready():
     layer = 50
     _load_aim()
+    _load_vsync()
+    _load_fps()
     _build_ui()
     # ВАЖНО: прячем КОРЕНЬ, а не только панель — full-rect Control со
     # STOP-фильтром, оставшись видимым, перехватывал бы ВСЕ клики игры
@@ -116,6 +129,32 @@ func _build_ui() -> void:
         _quality_option.add_item(q_name)
     qrow.add_child(_quality_option)
     _quality_option.item_selected.connect(_on_quality_changed)
+
+    # V-Sync (баг 7): выключен = fps не привязан к частоте монитора (было
+    # «ровно 60» на 60-Гц режиме при панели 199 Гц). Включён = без tearing.
+    var vrow := HBoxContainer.new()
+    vrow.add_theme_constant_override("separation", 10)
+    vbox.add_child(vrow)
+    var vcaption := Label.new()
+    vcaption.text = "Вертикальная синхронизация:"
+    vrow.add_child(vcaption)
+    _vsync_check = CheckButton.new()
+    _vsync_check.button_pressed = vsync_enabled
+    vrow.add_child(_vsync_check)
+    _vsync_check.toggled.connect(_on_vsync_toggled)
+
+    # Лимит ФПС (29.11.26): лишние 500 кадров/с не видны на 199-Гц панели.
+    var frow := HBoxContainer.new()
+    frow.add_theme_constant_override("separation", 10)
+    vbox.add_child(frow)
+    var fcaption := Label.new()
+    fcaption.text = "Ограничение ФПС:"
+    frow.add_child(fcaption)
+    _fps_option = OptionButton.new()
+    for f in FPS_PRESETS:
+        _fps_option.add_item("Без лимита" if f == 0 else str(f))
+    frow.add_child(_fps_option)
+    _fps_option.item_selected.connect(_on_fps_changed)
 
     # AIM ASSIST (Q29): «чувствительность наведения» — насколько близко к цели
     # вести прицел, чтобы появилась анимированная отметка (0.5–12°, дефолт 4°).
@@ -285,6 +324,7 @@ func _sync_from_audio() -> void:
     _offset_slider.set_value_no_signal(offs)
     _offset_label.text = "%+d мс" % int(roundf(offs))
     _sync_quality()
+    _sync_fps()
     if _aim_slider:
         _aim_slider.set_value_no_signal(aim_assist_deg)
         _aim_label.text = "%.1f°" % aim_assist_deg
@@ -302,6 +342,70 @@ func _on_quality_changed(idx: int) -> void:
     var gq := _gq()
     if gq:
         gq.set_quality(idx)
+
+## Баг 7 (28.11.26): V-Sync — персист в settings.cfg [display] + применение
+## к окну сразу. Дефолт проекта = выкл (project.godot vsync_mode=0).
+func _load_vsync() -> void:
+    var cf := ConfigFile.new()
+    var saved := false
+    if cf.load("user://settings.cfg") == OK:
+        vsync_enabled = bool(cf.get_value("display", "vsync", false))
+        saved = true
+    _apply_vsync()
+    if not saved:
+        _save_vsync() # первый запуск: зафиксировать дефолт «выкл» в файле
+
+func _save_vsync() -> void:
+    var cf := ConfigFile.new()
+    cf.load("user://settings.cfg")
+    cf.set_value("display", "vsync", vsync_enabled)
+    cf.save("user://settings.cfg")
+
+func _apply_vsync() -> void:
+    if DisplayServer.get_name() == "headless":
+        return
+    var mode := DisplayServer.VSYNC_ENABLED if vsync_enabled \
+            else DisplayServer.VSYNC_DISABLED
+    DisplayServer.window_set_vsync_mode(mode)
+
+func _on_vsync_toggled(on: bool) -> void:
+    vsync_enabled = on
+    _apply_vsync()
+    _save_vsync()
+
+## Лимит ФПС (29.11.26): дефолт из project.godot window/max_fps (200),
+## пользовательское значение — settings.cfg [display] max_fps. 0 = без лимита.
+func _load_fps() -> void:
+    max_fps = int(ProjectSettings.get_setting("display/window/max_fps", 200))
+    var cf := ConfigFile.new()
+    if cf.load("user://settings.cfg") == OK and cf.has_section_key("display", "max_fps"):
+        max_fps = int(cf.get_value("display", "max_fps", 200))
+    _apply_fps()
+    _save_fps() # зафиксировать выбранный дефолт в settings.cfg
+
+func _save_fps() -> void:
+    var cf := ConfigFile.new()
+    cf.load("user://settings.cfg")
+    cf.set_value("display", "max_fps", max_fps)
+    cf.save("user://settings.cfg")
+
+func _apply_fps() -> void:
+    Engine.max_fps = max_fps
+
+func _sync_fps() -> void:
+    if _fps_option == null:
+        return
+    var idx := FPS_PRESETS.find(max_fps)
+    if idx < 0:
+        idx = FPS_PRESETS.find(200)
+    _fps_option.select(idx)
+
+func _on_fps_changed(idx: int) -> void:
+    if idx < 0 or idx >= FPS_PRESETS.size():
+        return
+    max_fps = FPS_PRESETS[idx]
+    _apply_fps()
+    _save_fps()
 
 func _on_master_changed(_v: float) -> void:
     var audio = get_node_or_null("/root/AudioManager")

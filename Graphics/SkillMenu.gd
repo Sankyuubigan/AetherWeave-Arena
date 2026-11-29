@@ -204,6 +204,10 @@ func buy_skill(id: String, price: int):
         player.unlocked_skills[id] = true
         player.update_hud()
         refresh_sp()
+        # ФИКС 3.5 (06-ответ): лоадаут изменился — NetCombat немедленно
+        # пересылает серверу новый набор (в оффлайне подписки нет).
+        if player.has_signal("loadout_changed"):
+            player.loadout_changed.emit()
 
 func sell_skill(id: String, price: int):
     if player.unlocked_skills.get(id, false):
@@ -212,6 +216,8 @@ func sell_skill(id: String, price: int):
         player.update_hud()
         refresh_sp()
         player.unlearn_cleanup(id)
+        if player.has_signal("loadout_changed"):
+            player.loadout_changed.emit()
 
 ## _unhandled_input: пока LineEdit пресетов держит фокус, «N» печатается
 ## в поле, а не закрывает окно. Ловля слота (В.6.2, вердикт спеца): ввод
