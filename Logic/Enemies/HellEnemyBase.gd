@@ -46,6 +46,7 @@ var floating_sprite: Sprite3D
 func _ready():
 	add_to_group("aim_targets") # AIM ASSIST Q29: враг ада — цель «вражеских» скиллов
 	add_to_group("net_enemies") # Фаза 4: EnemyNetSync рассылает снапшоты группы
+	_ensure_combat_identity()
 	_configure()
 	current_health = max_health
 	spawn_pos = global_position
@@ -169,6 +170,20 @@ func _face(target: Vector3, delta: float) -> void:
 ## Мультиплеер: ближайший ЖИВОЙ игрок с учётом фракций, а не «первый в дереве».
 func _acquire_target() -> Node:
 	return TargetSelector.nearest_player(get_tree(), global_position, self)
+
+## 29.11.26 (07-ответ спеца, B.7.5): идентичность моба — TEAM_MOBS. Без неё
+## TargetSelector не мог прогнать can_damage (у моба не было identity) и
+## правило «мобы не мешают дуэли» (mobs_ignore_duelists) не работало: мобы
+## били дуэлянтов. С identity арбитр сам отсекает игроков в активной дуэли.
+func _ensure_combat_identity() -> void:
+	if get_node_or_null("CombatIdentity") != null:
+		return
+	var ident := CombatIdentity.new()
+	ident.name = "CombatIdentity"
+	ident.team_id = MatchTypes.TeamId.TEAM_MOBS
+	ident.peer_id = 0
+	ident.entity_id = 0
+	add_child(ident)
 
 ## Поведение в бою. База = ближний бой: сближение → удар вплотную на кулдауне.
 func _behaviour(dist: float, dir: Vector3) -> void:

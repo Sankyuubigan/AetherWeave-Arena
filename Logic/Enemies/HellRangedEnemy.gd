@@ -39,6 +39,9 @@ func _attack() -> void:
 		return
 	var fb := HellFireball.new()
 	fb.damage = _damage_amount()
+	# 29.11.26 (B.7.3): владелец нужен арбитру «свой/чужой» — фаербол не
+	# бьёт своих и попадает по ЛЮБОМУ игроку (не только name == "Player").
+	fb.caster = self
 	var scene := get_tree().current_scene
 	if scene == null:
 		scene = get_parent()

@@ -14,6 +14,11 @@ extends Node
 @export var active_duel_id: int = 0
 ## Включён ли friendly-fire внутри команды (для будущих режимов).
 @export var allow_friendly_fire: bool = false
+## PvP-флаг: true, пока игрок в PvP-зоне или в 3-секундном grace после выхода.
+## Ставит сервер (PvpZones), клиент получает снимком; у мобов всегда false.
+@export var pvp_flagged: bool = false
+## Абсолютное время (мс, Time.get_ticks_msec()), до которого держится флаг.
+@export var pvp_grace_until_ms: int = 0
 
 func is_alive() -> bool:
 	var hc := get_parent().get_node_or_null("HealthComponent") if get_parent() else null

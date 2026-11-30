@@ -42,6 +42,14 @@ func _on_body_entered(body: Node):
     # в игрока = SCRIPT ERROR, урон не применялся).
     # Фаза 3: урон снаряда считает ТОЛЬКО сервер/оффлайн — клиентские копии
     # ProjectileManager (meta net_visual) безвредны, HP приходит с сервера.
+    # 29.11.26 (07-ответ спеца, B.7.3): фильтр «свой/чужой» — ТОЛЬКО арбитр.
+    # Раньше пуля била любого с take_damage (союзника в коопе тоже). Кастер
+    # берётся из meta cast_caster (SpawnProjectileEffect); без кастера (легаси/
+    # сцена) правило не применяем — поведение прежнее.
+    var caster: Node = get_meta("cast_caster") if has_meta("cast_caster") else null
+    if caster != null and not CombatRules.is_hostile_pair(caster, body):
+        ProjectilePool.release(self)
+        return
     if NetCombatAPI.damage_enabled() and body.has_method("take_damage"):
         var _td_args: int = 1
         var _td_second_vector := false

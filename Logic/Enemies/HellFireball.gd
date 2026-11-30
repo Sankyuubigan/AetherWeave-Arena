@@ -8,6 +8,9 @@ const LIFETIME := 6.0
 var direction := Vector3.FORWARD
 var speed := 14.0
 var damage := 2
+## Владелец (моб). Ставит HellRangedEnemy._attack. Нужен арбитру
+## CombatRules.is_hostile_pair: свои группы/союзники не получают урон.
+var caster: Node = null
 var _life := LIFETIME
 
 func _ready():
@@ -46,8 +49,16 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 
 func _on_body_entered(body: Node) -> void:
-	if body.is_in_group("hell_enemy"):
-		return # своих пролетаем
-	if body.name == "Player" and body.has_method("take_damage"):
-		body.take_damage(damage)
+	if body == caster:
+		return
+	# 29.11.26 (07-ответ спеца, B.7.3): «свой/чужой» — арбитр, а НЕ имя узла.
+	# Раньше проверка `body.name == "Player"` пропускала сетевых игроков
+	# (Player_2/Player_3) — фаерболы ада не попадали ни по кому, кроме
+	# оффлайн-игрока. Группа hell_enemy нигде не заполняется — заменена
+	# фракцией через CombatIdentity моба (TEAM_MOBS).
+	if not CombatRules.is_hostile_pair(caster, body):
+		return
+	if NetCombatAPI.damage_enabled() and body.has_method("take_damage"):
+		var atk: Node = caster
+		body.take_damage(damage, atk)
 	queue_free() # в игрока или в мир (рельеф/камень) — взрыв

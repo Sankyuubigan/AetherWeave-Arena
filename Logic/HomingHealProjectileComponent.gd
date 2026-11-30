@@ -105,7 +105,9 @@ func _find_hurt_ally() -> Node3D:
     for n in cands:
         if not is_instance_valid(n) or n == self:
             continue
-        if not n.has_method("heal") or n.get("is_friendly") != true:
+        # 29.11.26 (07-ответ спеца): хил симметричен урону — в PvP-зоне
+        # сердечко НЕ долетает до врага, даже если у него is_friendly=true.
+        if not n.has_method("heal") or not CombatRules.can_heal_pair(caster, n):
             continue
         if ("is_dead" in n and n.is_dead) or ("is_dying" in n and n.is_dying):
             continue
@@ -158,7 +160,8 @@ func _on_body_entered(body: Node):
 
     # Фаза 3: лечение (как урон) считает ТОЛЬКО сервер/оффлайн — клиентская
     # копия ProjectileManager не трогает HP, сервер пришлёт его событием.
-    if NetCombatAPI.damage_enabled() and body.has_method("heal") and body.get("is_friendly"):
+    if NetCombatAPI.damage_enabled() and body.has_method("heal") \
+            and CombatRules.can_heal_pair(caster, body):
         body.heal(heal_amount)
         # Создаем визуальный эффект взрыва при лечении
         if burst_scene:

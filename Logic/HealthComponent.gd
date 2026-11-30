@@ -47,6 +47,9 @@ signal died(impulse_dir: Vector3, amount: int)
 
 var hp_bar: ProgressBar
 var floating_sprite: Sprite3D
+## B.7.6: цвет полоски пересчитывается по арбитру (см. _process).
+var _bar_color: Color = Color(0.2, 0.9, 0.2, 1.0)
+var _tint_accum: float = 0.0
 
 var _core: Node = null
 
@@ -125,11 +128,10 @@ func _build_hp_bar() -> void:
     var sb_bg = StyleBoxFlat.new()
     sb_bg.bg_color = Color(0.1, 0.1, 0.1, 0.8)
     var sb_fg = StyleBoxFlat.new()
-    # Если дружественный, то цвет полоски зеленый
-    if is_friendly:
-        sb_fg.bg_color = Color(0.2, 0.9, 0.2, 1.0)
-    else:
-        sb_fg.bg_color = Color(0.9, 0.1, 0.1, 1.0)
+    # 29.11.26 (07-ответ спеца, B.7.6): цвет полоски — НЕ статичный is_friendly,
+    # а арбитр: красный, если локальный игрок может бить владельца (PvP-зона,
+    # дуэль, враг). Пересчёт каждый кадр — в _process (см. _tint_hp_bar).
+    sb_fg.bg_color = Color(0.2, 0.9, 0.2, 1.0)
 
     hp_bar.add_theme_stylebox_override("background", sb_bg)
     hp_bar.add_theme_stylebox_override("fill", sb_fg)
@@ -147,6 +149,25 @@ func _sync_bar() -> void:
     if hp_bar != null and _core != null:
         hp_bar.max_value = _core.max_health
         hp_bar.value = _core.current_health
+
+## B.7.6 (07-ответ спеца): рамка/полоска краснеет, когда владельца можно бить
+## (локальный игрок в PvP-зоне или цель — враг), и зеленеет вне боя. Считаем
+## на редком таймере, а не каждый кадр: StyleBox меняется только при смене
+## состояния (4 раза в секунду достаточно для HUD-подсказки).
+func _process(delta: float) -> void:
+    _tint_accum += delta
+    if _tint_accum < 0.25:
+        return
+    _tint_accum = 0.0
+    if hp_bar == null:
+        return
+    var want := CombatRules.hp_bar_color(self)
+    if want == _bar_color:
+        return
+    _bar_color = want
+    var sb := StyleBoxFlat.new()
+    sb.bg_color = want
+    hp_bar.add_theme_stylebox_override("fill", sb)
 
 func _on_health_changed(current: int, maximum: int) -> void:
     if hp_bar != null:

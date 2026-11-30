@@ -33,6 +33,7 @@ AudioManager="*res://Graphics/AudioManager.gd"
 MusicDirector="*res://Graphics/MusicDirector.gd"
 StallLogger="*res://Logic/Diagnostics/StallLogger.gd"
 FpsCounter="*res://Graphics/FpsCounter.gd"
+PvpIndicator="*res://Graphics/PvpIndicator.gd"
 CameraShake="*res://Logic/CameraShake.gd"
 SettingsMenu="*res://Graphics/SettingsMenu.gd"
 PlayerSession="*res://Logic/PlayerSession.gd"
@@ -48,6 +49,7 @@ NetworkTimeSynchronizer="*res://addons/netfox/network-time-synchronizer.gd"
 NetworkRollback="*res://addons/netfox/rollback/network-rollback.gd"
 NetworkEvents="*res://addons/netfox/network-events.gd"
 NetworkPerformance="*res://addons/netfox/network-performance.gd"
+PvpZones="*res://Logic/Combat/PvpZones.gd"
 NetworkManager="*res://Logic/Network/NetworkManager.gd"
 NetMenu="*res://Graphics/NetMenu.gd"
 UpdaterMenu="*res://Graphics/UpdaterMenu.gd"
@@ -91,9 +93,9 @@ window/max_fps=200
 
 ; Тик-луп в физ-контексте (28.11.26, баг «хост → медленный перс»): из
 ; _process move_and_slide шагает дельтой кадра, а не 1/60 — при fps > 60
-; скорость падала до 0.16x. При sync_to_physics=true netfox игнорирует
-; time/tickrate и принудительно tickrate = физ-Гц (60).
-time/tickrate=30
+; скорость падала до 0.16x. При sync_to_physics=true netfox тикает в физ-Гц.
+; Значение 60 задано явно (07-ответ спеца, Фаза D).
+time/tickrate=60
 time/sync_to_physics=true
 
 [physics]

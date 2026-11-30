@@ -105,8 +105,8 @@ func swing(context: Dictionary) -> int:
 		var target := node as Node3D
 		if target == null:
 			continue
-		# Враг = не дружественный хиловый (та же логика, что у AimAssist).
-		if "is_friendly" in node and node.is_friendly:
+		# 29.11.26 (07-ответ спеца): фракцию решает CombatRules, а не is_friendly.
+		if not CombatRules.is_hostile_pair(get_parent(), node):
 			continue
 		if not node.has_method("take_damage"):
 			continue

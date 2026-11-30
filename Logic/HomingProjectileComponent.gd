@@ -92,7 +92,9 @@ func _retarget() -> Node3D:
     var tree := get_tree()
     if tree == null:
         return null
-    var caster_friendly: bool = is_instance_valid(caster) and caster.get("is_friendly") == true
+    # 29.11.26 (07-ответ спеца): «свой/чужой» — только арбитр CombatRules.
+    # Раньше: `caster_friendly and n.is_friendly` — в PvP-зоне враг оставался
+    # «своим» и молния не перецеливалась.
     var cands := tree.get_nodes_in_group("aim_targets")
     for p in TargetSelector.all_players(tree):
         cands.append(p)
@@ -101,7 +103,7 @@ func _retarget() -> Node3D:
     for n in cands:
         if not is_instance_valid(n) or n == caster:
             continue
-        if caster_friendly and n.get("is_friendly") == true:
+        if not CombatRules.is_hostile_pair(caster, n):
             continue
         if not n.has_method("take_damage"):
             continue
@@ -163,6 +165,12 @@ func _on_body_entered(body: Node):
     if body == caster or shrinking:
         return
 
+    # 29.11.26 (07-ответ спеца, B.7.3): «свой/чужой» решает арбитр. Молния
+    # союзника в коопе раньше била своих; в PvP-зоне, наоборот, должна бить
+    # врага — is_hostile_pair знает оба случая.
+    if caster != null and not CombatRules.is_hostile_pair(caster, body):
+        ProjectilePool.release(self)
+        return
     # Фаза 3: урон снаряда считает ТОЛЬКО сервер/оффлайн (как у игрока
     # take_damage) — клиентские копии ProjectileManager безвредны.
     if NetCombatAPI.damage_enabled() and body.has_method("take_damage"):

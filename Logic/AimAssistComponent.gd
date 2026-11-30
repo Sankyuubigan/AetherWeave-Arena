@@ -103,10 +103,13 @@ func _process(_delta: float) -> void:
 		m.set("active", true)
 
 func _node_type(node: Node3D) -> String:
-	var friendly: bool = node.get("is_friendly") == true
-	if friendly and node.has_method("heal"):
+	# 29.11.26 (07-ответ спеца): «свой/чужой» — ТОЛЬКО CombatRules.
+	# is_friendly больше НЕ фракция (он означает «хилябельный»).
+	var player := get_parent()
+	var hostile := CombatRules.is_hostile_pair(player, node)
+	if not hostile and node.has_method("heal"):
 		return "friendly"
-	if not friendly and node.has_method("take_damage"):
+	if hostile and node.has_method("take_damage"):
 		return "enemy"
 	return ""
 

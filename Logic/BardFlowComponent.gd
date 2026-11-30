@@ -455,7 +455,10 @@ func _absorb_damage(amount: int, impulse_dir: Vector3, attacker: Node,
 		dn.spawn_at(hit_pos, applied, false)
 	# Нота-Рикошет: raw × RR[tier] в атакующего (ТЗ: гвард пинг-понга —
 	# is_reflected-удар купол поглощает, но рикошета не порождает).
+	# 29.11.26 (07-ответ спеца, B.7.1): рикошет — только в ТОГО, кого владелец
+	# реально может бить (арбитр). Иначе купол «отвечал» союзнику в коопе.
 	if attacker != null and not is_reflected and is_instance_valid(attacker) \
+			and CombatRules.is_hostile_pair(_player, attacker) \
 			and ResourceLoader.exists(RICOCHET_SCENE):
 		var parent: Node = get_parent()
 		var tree = get_tree()

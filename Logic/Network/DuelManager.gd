@@ -89,6 +89,15 @@ func _server_offer(from: int, target_peer: int) -> void:
 		return  # обоих нет в сети — оффер не рассылается
 	if int(_duel_of_peer.get(from, 0)) != 0 or int(_duel_of_peer.get(target_peer, 0)) != 0:
 		return  # кто-то уже в дуэли
+	# 29.11.26 (07-ответ спеца, решение 3 + B.8): дуэль нельзя начать, пока
+	# кто-то из двоих в PvP-зоне или в 3-секундном grace. Активная дуэль
+	# приоритетнее зоны (правило 1 арбитра), но СТАРТ в зоне запрещён —
+	# иначе дуэльный non-lethal конфликтует с обычным уроном в зоне.
+	var pz := get_node_or_null("/root/PvpZones")
+	if pz != null:
+		if bool(pz.call("is_flagged", from)) or bool(pz.call("is_flagged", target_peer)):
+			print("[Duel] отказ: пир в PvP-зоне/grace (%d → %d)" % [from, target_peer])
+			return
 	_offers[target_peer] = {"from": from, "until": Time.get_ticks_msec() + OFFER_TTL_MS}
 	_rpc_duel_offer.rpc_id(target_peer, from)
 
