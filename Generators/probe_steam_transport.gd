@@ -88,7 +88,7 @@ func _run() -> void:
 	var nm = root.get_node_or_null("NetworkManager")
 	_ck(nm != null, "автолоад NetworkManager поднят")
 	if nm != null:
-		var e3: int = nm.host_game(17851, MatchTypes.GameMode.COOP_PVE)
+		var e3: int = nm.host_game(17851)
 		_ck(e3 == OK, "host_game() через интерфейс = OK")
 		_ck(nm.transport_id() == "enet", "транспорт enet активен")
 		_ck(String(nm.get_lobby_id()) == "", "lobby_id в ENet пуст")

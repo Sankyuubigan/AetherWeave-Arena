@@ -33,7 +33,7 @@ func _run() -> void:
 		quit(1)
 		return
 	if role == "host":
-		var err: int = nm.host_game(PORT, MatchTypes.GameMode.COOP_PVE)
+		var err: int = nm.host_game(PORT)
 		_ck(err == OK, "хост поднят")
 		if err != OK:
 			quit(1); return

@@ -113,7 +113,7 @@ func _net_phase(nm: Node, spawner: Node, port: int, join: bool, tag: String) -> 
 			nm.leave()
 			await _wall_elapsed(1.0)
 		err = nm.join_game("127.0.0.1", port) if join \
-				else nm.host_game(port, MatchTypes.GameMode.COOP_PVE)
+				else nm.host_game(port)
 		print("  [probe %s] t=%.2f попытка %d: join/host err=%d" %
 				[tag, Time.get_ticks_msec() / 1000.0, attempt + 1, err])
 		if err != OK:
@@ -188,7 +188,7 @@ func _run_host(nm: Node, spawner: Node, mm: Node) -> void:
 	await _wait_frames(10)
 	_ck(int(mm.get("players").size()) == 0,
 			"после leave() состав матча очищен (%d)" % mm.get("players").size())
-	var err2: int = nm.host_game(PORT2, MatchTypes.GameMode.COOP_PVE)
+	var err2: int = nm.host_game(PORT2)
 	_ck(err2 == OK, "повторный host_game на %d" % PORT2)
 	waited = 0.0
 	var connected := false

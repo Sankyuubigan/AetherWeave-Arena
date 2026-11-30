@@ -3,7 +3,7 @@ extends SceneTree
 ## телепорт.md»): (1) скиллы летят с точки спавна при ходьбе; (2) хост → лаги;
 ## (3) телепорт резко откатывает назад. Один процесс:
 ##   фаза A (оффлайн): спавн → отход 12 м → fireball → origin снаряда;
-##   фаза B (хост COOP_PVE): отход → persistence позиции (снапбэк?) →
+##   фаза B (один общий сервер): отход → persistence позиции (снапбэк?) →
 ##     server_cast → origin; warp_to → снапбэк?; avg кадр мс до/после.
 ##   godot --headless -s res://Generators/probe_cast_origin.gd
 ## EXIT 0 = все проверки PASS.
@@ -172,7 +172,7 @@ func _run() -> void:
 		quit(1)
 		return
 	var ms_arena_offline := await _avg_frame_ms(120)
-	var err: int = nm.host_game(PORT, 4)  # 4 = COOP_PVE (MatchTypes)
+	var err: int = nm.host_game(PORT)
 	_ck(err == OK, "хост: host_game err=%d" % err)
 	w = 0.0
 	while spawner.get_local_player() == null and w < 15.0:

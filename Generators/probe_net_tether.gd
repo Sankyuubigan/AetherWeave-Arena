@@ -118,7 +118,7 @@ func _configure(ps: Node) -> void:
 func _run_host(nm: Node, spawner: Node, nc: Node) -> void:
 	_min_checks = 8
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(PHASE_FILE))
-	var err: int = nm.host_game(PORT, MatchTypes.GameMode.COOP_PVE)
+	var err: int = nm.host_game(PORT)
 	_ck(err == OK, "хост поднят на %d" % PORT)
 	if err != OK:
 		return

@@ -67,7 +67,7 @@ func _run() -> void:
 		if String(args[i]) == "--port" and i + 1 < args.size():
 			_port = int(String(args[i + 1]))
 	if role == "host":
-		var err: int = nm.host_game(_port, MatchTypes.GameMode.COOP_PVE)
+		var err: int = nm.host_game(_port)
 		_ck(err == OK, "хост поднят на %d (t=%.2f)" % [_port, t0])
 		var w := 0.0
 		while spawner.get_roster().size() < 2 and w < 25.0:

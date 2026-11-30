@@ -86,7 +86,7 @@ func _check_rig(p: Node, owner_id: int, is_local: bool) -> void:
 ## ── Хост ───────────────────────────────────────────────────────────────────
 
 func _run_host(nm: Node, spawner: Node) -> void:
-	var err: int = nm.host_game(PORT, MatchTypes.GameMode.COOP_PVE)
+	var err: int = nm.host_game(PORT)
 	_ck(err == OK, "хост поднят на %d" % PORT)
 	if err != OK:
 		return

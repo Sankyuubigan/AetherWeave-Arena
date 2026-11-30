@@ -9,7 +9,7 @@ extends SceneTree
 ## Фаза B (баг 4): цифры урона над жертвой: _number_pos = якорь+1.6 (ровно),
 ##   сигнал damaged → Label3D появляется, высота над жертвой < 2.2 (до фикса
 ##   было 2.0-3.3 м — «на прицеле, намного выше»).
-## Фаза C (баг 5, хост): хост COOP_PVE → use_skill (серверная ветка, которая
+## Фаза C (баг 5, хост): общий сервер → use_skill (серверная ветка, которая
 ##   раньше слала оценку ОТ ТЕЛА) → снаряд летит по лучу КАМЕРЫ, vel.y < 0.
 ## Поиск снаряда — по мете cast_caster (ставится КАЖДЫЙ каст, SpawnProjectile-
 ## Effect): дифф по снапшоту узлов слеп к ПУЛУ — release не фриит узел, acquire
@@ -186,7 +186,7 @@ func _run() -> void:
 	if nm == null or spawner == null:
 		quit(1)
 		return
-	var err: int = nm.host_game(PORT, 4)  # 4 = COOP_PVE (MatchTypes)
+	var err: int = nm.host_game(PORT)
 	_ck(err == OK, "хост: host_game err=%d" % err)
 	var w := 0.0
 	while spawner.get_local_player() == null and w < 15.0:

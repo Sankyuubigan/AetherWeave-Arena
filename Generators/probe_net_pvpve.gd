@@ -67,7 +67,7 @@ func _wall_elapsed(sec: float) -> void:
 ## ── Хост ───────────────────────────────────────────────────────────────────
 
 func _run_host(nm: Node, spawner: Node, ens: Node) -> void:
-	var err: int = nm.host_game(PORT_HOST, MatchTypes.GameMode.COOP_PVE)
+	var err: int = nm.host_game(PORT_HOST)
 	_ck(err == OK, "хост поднят на %d (клиент через релей %d)" % [PORT_HOST, PORT_RELAY])
 	if err != OK:
 		return

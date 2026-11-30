@@ -42,7 +42,7 @@ func _run() -> void:
 
 	# ── 2) Хостинг ─────────────────────────────────────────────────────────
 	var port := 17777
-	var err: int = nm.host_game(port, MatchTypes.GameMode.COOP_PVE)
+	var err: int = nm.host_game(port)
 	_ck(err == OK, "host_game() = OK (порт %d)" % port)
 	_ck(nm.is_networked(), "после host: is_networked() = true")
 	_ck(nm.is_hosting(), "после host: is_hosting() = true")
@@ -66,7 +66,7 @@ func _run() -> void:
 	# валидируем серверную сторону и отсутствие ошибок в оффлайн-переходе). ──
 	var stats: Dictionary = nm.get_net_stats()
 	_ck(stats.get("networked", false) == true, "stats: networked")
-	_ck(int(stats.get("mode", -1)) == MatchTypes.GameMode.COOP_PVE, "stats: режим COOP_PVE")
+	_ck(int(stats.get("mode", -1)) == MatchTypes.GameMode.OPEN_WORLD, "stats: один общий сервер")
 	_ck((stats.get("peers", []) as Array).has(1), "stats: список пиров содержит хост")
 
 	# ── 4) Пинг: RTT до себя (сервер = свой пир) не должен быть мусором ────

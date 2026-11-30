@@ -129,7 +129,7 @@ func _run() -> void:
 	if nm == null or spawner == null:
 		quit(1)
 		return
-	var err: int = nm.host_game(PORT, 4)  # 4 = COOP_PVE (MatchTypes)
+	var err: int = nm.host_game(PORT)
 	_ck(err == OK, "хост: host_game err=%d" % err)
 	var w := 0.0
 	while spawner.get_local_player() == null and w < 15.0:

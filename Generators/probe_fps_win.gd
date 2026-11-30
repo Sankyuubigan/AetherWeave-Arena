@@ -62,7 +62,7 @@ func _run() -> void:
 	if nm == null or spawner == null:
 		quit(1)
 		return
-	nm.host_game(PORT, 4)  # 4 = COOP_PVE
+	nm.host_game(PORT)
 	var w := 0.0
 	while spawner.get_local_player() == null and w < 15.0:
 		await process_frame
