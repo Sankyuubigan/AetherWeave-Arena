@@ -140,7 +140,14 @@ func _transfer(item: Node3D) -> void:
 	_cd[id] = until
 	partner._cd[id] = until
 	var m := portal_matrix()
-	item.global_transform = m * item.global_transform
+	var new_transform: Transform3D = m * item.global_transform
+	# Игрок в сети: прямая запись global_transform перезаписывается netfox
+	# restore (гейт probe_net_portal_walk: на хосте тело возвращалось в точку
+	# входа). Пишем через warp-карту тика — как телепорт в PlayerController.
+	if item.is_in_group("player") and item.has_method("warp_transform_to"):
+		item.call("warp_transform_to", new_transform)
+	else:
+		item.global_transform = new_transform
 	item.reset_physics_interpolation()
 	# Скорость на входе — из того свойства, каким семейством летит объект.
 	var vel := Vector3.ZERO

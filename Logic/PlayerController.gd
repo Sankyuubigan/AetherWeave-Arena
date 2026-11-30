@@ -518,6 +518,11 @@ var _net_time: Node = null
 ## ТИКАМ (_warp_by_tick) — детерминирован при ре-симуляции того же тика.
 var _warp_pending: Vector3 = Vector3.INF
 var _warp_by_tick: Dictionary = {}  # int tick -> Vector3
+## Полный трансформ для переноса через портал (position + rotation): те же
+## тик-карты, что у warp_to, но с поворотом (портал разворачивает тело на 180°).
+var _warp_transform_pending: Transform3D
+var _warp_transform_by_tick: Dictionary = {}  # int tick -> Transform3D
+var _warp_transform_has: bool = false
 
 func _physics_process(delta):
     # ФИКС 2.1 (06-ответ): в сети симуляция ТОЛЬКО в _rollback_tick. Двойной
@@ -553,6 +558,16 @@ func _rollback_tick(delta: float, _tick: int, is_fresh: bool) -> void:
     if warp != Vector3.INF:
         global_position = warp
         velocity = Vector3.ZERO
+    # Полный трансформ портала — применяется в том же тике и детерминирован
+    # при ре-симуляции (иначе netfox restore возвращает тело до входа).
+    if _warp_transform_by_tick.has(_tick):
+        global_transform = _warp_transform_by_tick[_tick]
+        velocity = Vector3.ZERO
+    elif is_fresh and _warp_transform_has:
+        global_transform = _warp_transform_pending
+        velocity = Vector3.ZERO
+        _warp_transform_by_tick[_tick] = _warp_transform_pending
+        _warp_transform_has = false
     # ФИКС 2.2 (06-ответ): тик netfox (30 Гц) ≠ физ-тик (60 Гц). Масштаб
     # скорости применяется ВНУТРИ _simulate вокруг move_and_slide — на входе
     # тика он стёрся бы: на полу _simulate каждый тик ПЕРЕЗАПИСЫВАЕТ
@@ -574,6 +589,21 @@ func warp_to(pos: Vector3) -> void:
         var nt = get_node_or_null("/root/NetworkTime")
         if nt != null:
             _warp_by_tick[int(nt.get("tick"))] = pos
+
+## Полный трансформ портала (позиция + разворот) через безопасный сетевой путь.
+## Прямая запись global_transform вне rollback-тика перезаписывается netfox
+## restore — гейт probe_net_portal_walk: хост переносился и возвращался
+## в точку входа (peak=0). Повтор той же тик-карты держит результат.
+func warp_transform_to(transform: Transform3D) -> void:
+    if NetRole.is_offline():
+        global_transform = transform
+        velocity = Vector3.ZERO
+    else:
+        _warp_transform_pending = transform
+        _warp_transform_has = true
+        var nt = get_node_or_null("/root/NetworkTime")
+        if nt != null:
+            _warp_transform_by_tick[int(nt.get("tick"))] = transform
 
 ## Factor тика netfox (физ-Гц / tickrate). Автолоад достаём по пути, не по
 ## имени: check_parse грузит скрипты поодиночке, прямая ссылка на имя
