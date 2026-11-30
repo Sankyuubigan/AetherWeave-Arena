@@ -62,13 +62,110 @@ func _init():
 	floor_backing.name = "FloorBacking"
 	var backing_cs = CollisionShape3D.new()
 	var backing_box = BoxShape3D.new()
-	backing_box.size = Vector3(100, 8, 100)
+	backing_box.size = Vector3(100, 8, 140)
 	backing_cs.shape = backing_box
-	backing_cs.position = Vector3(0, -4, 0)
+	# Фаза C: монолит сдвинут на север (центр z=-20), чтобы покрыть арену
+	# z≈-50..-90. Границы пола: x ±50, z -90..+50 — за кромкой те же -4 в глубине.
+	backing_cs.position = Vector3(0, -4, -20)
 	root.add_child(floor_backing)
 	floor_backing.owner = root
 	floor_backing.add_child(backing_cs)
 	backing_cs.owner = root # owner — строго после встройки в дерево (предок root)
+
+	# ── Фаза C: PvP-арена на севере ──────────────────────────────────────────
+	# Плита 40×40 (центр (0,-0.3,-70)) НЕ пересекает arena.tscn (top y=0),
+	# поэтому Z-fighting нет. Забор 1.6 м вокруг (0,0,-68): двойной прыжок
+	# ≈2.0 м — через забор перепрыгнуть можно, стены «обычные не высокие».
+	# Три входа (Юг/Запад/Восток), северная стена глухая.
+	var arena_plate = StaticBody3D.new()
+	arena_plate.name = "PvpArenaPlate"
+	var plate_cs = CollisionShape3D.new()
+	var plate_box = BoxShape3D.new()
+	plate_box.size = Vector3(40, 0.6, 40)
+	plate_cs.shape = plate_box
+	plate_cs.position = Vector3(0, -0.3, -70)
+	arena_plate.add_child(plate_cs)
+	root.add_child(arena_plate)
+	arena_plate.owner = root
+	plate_cs.owner = root
+	# Плита арены (40×0.6×40, верх y=0). Визуальная плита поднята на 0.03 м
+	# над монолитом — Z-fighting между ними исключён. arena.tscn здесь не
+	# проходит (z<−50), пересечения с ним нет.
+	var plate_visual := MeshInstance3D.new()
+	plate_visual.name = "Visual"
+	var plate_mesh := BoxMesh.new()
+	plate_mesh.size = Vector3(40, 0.6, 40)
+	plate_visual.mesh = plate_mesh
+	var plate_mat := StandardMaterial3D.new()
+	plate_mat.albedo_color = Color(0.42, 0.42, 0.48)
+	plate_mat.roughness = 0.9
+	plate_visual.material_override = plate_mat
+	plate_visual.position = Vector3(0, -0.27, -70)
+	arena_plate.add_child(plate_visual)
+	plate_visual.owner = root
+
+	var fence_mat = StandardMaterial3D.new()
+	fence_mat.albedo_color = Color(0.42, 0.32, 0.20)
+	fence_mat.roughness = 0.85
+	# Вход шириной 5 м: сегменты забора идут от угла до кромки прохода.
+	# Юг z=−50: x [−18..−2.5] и [+2.5..+18]; Запад x=−18: z [−86..−70.5]
+	# и [−65.5..−50]; Восток x=+18 — те же два отрезка. Север z=−86 глухой.
+	var fence_pieces := [
+		# [name, size, center]
+		["NorthWall", Vector3(36, 1.6, 0.25), Vector3(0, 0.8, -86)],
+		["SouthWallW", Vector3(15.5, 1.6, 0.25), Vector3(-10.25, 0.8, -50)],
+		["SouthWallE", Vector3(15.5, 1.6, 0.25), Vector3(10.25, 0.8, -50)],
+		["WestWallN", Vector3(0.25, 1.6, 15.5), Vector3(-18, 0.8, -78.25)],
+		["WestWallS", Vector3(0.25, 1.6, 15.5), Vector3(-18, 0.8, -57.75)],
+		["EastWallN", Vector3(0.25, 1.6, 15.5), Vector3(18, 0.8, -78.25)],
+		["EastWallS", Vector3(0.25, 1.6, 15.5), Vector3(18, 0.8, -57.75)],
+	]
+	for piece in fence_pieces:
+		var body := StaticBody3D.new()
+		body.name = "PvpFence_" + String(piece[0])
+		body.position = Vector3(piece[2])
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(piece[1])
+		cs.shape = box
+		body.add_child(cs)
+		var mesh_cs := MeshInstance3D.new()
+		mesh_cs.name = "Visual"
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(piece[1])
+		mesh_cs.mesh = mesh
+		mesh_cs.material_override = fence_mat
+		body.add_child(mesh_cs)
+		root.add_child(body)
+		body.owner = root
+		cs.owner = root
+		mesh_cs.owner = root
+
+	# Подсказка у главного (южного) входа: забор 1.6 м — обычный прыжок
+	# (≈1.03 м) не берёт, двойной/крылья берут. Не коллизируется.
+	var exit_hint = Label3D.new()
+	exit_hint.name = "PvpExitHint"
+	exit_hint.text = "ВЫХОД ИЗ PVP: прыжок/крылья"
+	exit_hint.font_size = 64
+	exit_hint.pixel_size = 0.012
+	exit_hint.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	exit_hint.position = Vector3(0, 2.3, -49)
+	root.add_child(exit_hint)
+	exit_hint.owner = root
+
+	# Зона PvP: Area3D с виртуальным contains_point (BoxShape3D в to_local).
+	# Саморегистрация в /root/PvpZones через _enter_tree — переживает смену карт.
+	var pvp_zone := PvpZone.new()
+	pvp_zone.name = "PvpArenaZone"
+	pvp_zone.position = Vector3(0, 7, -68)
+	var zone_cs := CollisionShape3D.new()
+	var zone_box := BoxShape3D.new()
+	zone_box.size = Vector3(36, 18, 36)
+	zone_cs.shape = zone_box
+	pvp_zone.add_child(zone_cs)
+	root.add_child(pvp_zone)
+	pvp_zone.owner = root
+	zone_cs.owner = root
 
 	var player_scene = load("res://Scenes/player.tscn")
 	var player = player_scene.instantiate()
