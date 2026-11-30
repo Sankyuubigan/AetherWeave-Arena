@@ -172,17 +172,8 @@ func cast_skill(skill_id: String, extra_context: Dictionary = {}):
 	var skill = all_skills[skill_id]
 	if skill.is_passive:
 		return
-	# PRP Фаза 3.2: барьер матча — в LOADING_ARENA/COUNTDOWN касты не
-	# исполняются (движение разрешено). Остальные состояния не блокируем:
-	# в оффлайне менеджер остаётся в LOBBY навсегда, и гейт не должен
-	# ломать одиночку и старые пробы.
-	var mm = get_node_or_null("/root/MatchManager")
-	if mm != null:
-		var m_state := int(mm.get("state"))
-		if m_state == MatchTypes.MatchState.LOADING_ARENA \
-				or m_state == MatchTypes.MatchState.COUNTDOWN:
-			cast_rejected.emit("Матч ещё не начался")
-			return
+	# Один общий сервер (07-ответ): машины состояний больше нет, касты
+	# доступны всегда — PvP определяется зоной на карте, а не стадией матча.
 	# Кулдаун (вердикт спеца В.6.4): отказ с тостом; цифры отката на слоте
 	# ActionBar рисуются по cd_left().
 	if skill.cooldown > 0.0:
@@ -507,17 +498,13 @@ func _validate_target(player: Node, skill, target_node, target_point: Vector3,
 		}
 	if target_node == null:
 		return {}
-	var is_target_friendly = target_node.get("is_friendly") if "is_friendly" in target_node else false
-	# Дружественность ОТНОСИТЕЛЬНА к кастеру: enemy-скилл не бьёт только
-	# «своих» (и кастер friendly, и цель friendly). Регресс Q35 (19.11.26,
-	# репорт юзера «боты меня не трогают, только друг друга»): после
-	# добавления is_friendly ИГРОКУ (сердечки) боты и мобы ада теряли
-	# валидацию enemy-цели в игроке — casts в игрока молча отменялись.
-	var caster_friendly: bool = player.get("is_friendly") == true
-	if skill.target_type == "friendly" and is_target_friendly and target_node.has_method("heal"):
+	# 29.11.26 (07-ответ спеца): фракцию решает CombatRules, а НЕ is_friendly.
+	# Раньше enemy-скилл в игрока в PvP-зоне отменялся («оба friendly»).
+	var hostile: bool = CombatRules.is_hostile_pair(player, target_node)
+	if skill.target_type == "friendly" and not hostile and target_node.has_method("heal") \
+			and CombatRules.can_heal_pair(player, target_node):
 		return {"target_node": target_node, "target_pos": target_point, "hit_normal": hit_normal}
-	if skill.target_type == "enemy" and target_node.has_method("take_damage") \
-			and not (caster_friendly and is_target_friendly):
+	if skill.target_type == "enemy" and hostile and target_node.has_method("take_damage"):
 		return {"target_node": target_node, "target_pos": target_point, "hit_normal": hit_normal}
 	return {}
 

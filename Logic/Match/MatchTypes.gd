@@ -1,22 +1,16 @@
 class_name MatchTypes
 extends RefCounted
-## Единые типы матча (SPEC_NETWORK_ARCH §4.1). Только данные — без логики,
-## чтобы один и тот же файл читали сервер, клиент и headless.
+## Единые типы матча. Один общий сервер (решение спеца, 07-ответ md):
+## режимов больше нет — PvP включается ПРОСТРАНСТВОМ (PvpZone на арене),
+## а не выбором в меню. GameMode.OPEN_WORLD = 0 сохранён как совместимый
+## идентификатор для старых логов/снапшотов.
 
 enum GameMode {
-	COOP_PVE = 0,     ## Все игроки в TEAM_ALPHA, мобы враждебны. Разрешены дуэли.
-	PVP_1V1 = 1,      ## 1 на 1, мобы не спавнятся.
-	PVP_2V2 = 2,      ## 2 на 2, мобы не спавнятся.
-	PVPVE_TEAMS = 3,  ## Команды + мобы, враждебные обеим командам.
+	OPEN_WORLD = 0,
 }
 
 enum MatchState {
 	LOBBY = 0,
-	LOADING_ARENA = 1,
-	COUNTDOWN = 2,
-	PLAYING = 3,
-	ROUND_END = 4,
-	MATCH_END = 5,
 }
 
 enum TeamId {
@@ -34,12 +28,8 @@ enum DuelState {
 	FINISHED = 4,
 }
 
-## Спавн-позиции по режиму (§7.4): кооп — кольцо r=4 вокруг центра,
-## PvP — две группы по сторонам, лицом к центру.
-static func spawn_offsets(mode: int, team_id: int, slot_index: int) -> Vector3:
-	if mode == GameMode.COOP_PVE:
-		var ang := TAU * float(slot_index) / 4.0
-		return Vector3(cos(ang) * 4.0, 0.0, sin(ang) * 4.0)
-	var side := -1.0 if team_id == TeamId.TEAM_ALPHA else 1.0
-	var z_off := -3.0 if slot_index % 2 == 0 else 3.0
-	return Vector3(24.0 * side, 0.0, z_off)
+## Спавн: кольцо r=4 вокруг центра. PvP — это зона на карте, а не режим,
+## поэтому отдельных PvP-смещений больше нет.
+static func spawn_offsets(_mode: int = 0, _team_id: int = 0, slot_index: int = 0) -> Vector3:
+	var ang := TAU * float(slot_index) / 4.0
+	return Vector3(cos(ang) * 4.0, 0.0, sin(ang) * 4.0)

@@ -19,8 +19,6 @@ var _port_edit: LineEdit
 var _host_btn: Button
 var _join_btn: Button
 var _leave_btn: Button
-var _mode_option: OptionButton
-var _mode_lbl: Label
 ## Транспорт (PRP Шаг 6.3): переключатель «IP / Steam» + поле lobby_id
 ## вместо адреса в Steam-режиме. Процедурно, без .tscn.
 var _transport_option: OptionButton
@@ -164,22 +162,15 @@ func _build() -> void:
 	_port_edit.custom_minimum_size = Vector2(80, 32)
 	host_row.add_child(_port_edit)
 
-	# ── Режим ──
+	# ── Один общий сервер ──
+	# Режимов нет: PvP включается пространством (арена на севере карты).
 	var mode_row := HBoxContainer.new()
 	mode_row.add_theme_constant_override("separation", 8)
 	box.add_child(mode_row)
 
-	_mode_lbl = Label.new()
-	_mode_lbl.text = "Режим:"
-	mode_row.add_child(_mode_lbl)
-
-	_mode_option = OptionButton.new()
-	_mode_option.add_item("Кооп (PvE)", MatchTypes.GameMode.COOP_PVE)
-	_mode_option.add_item("PvP 1 на 1", MatchTypes.GameMode.PVP_1V1)
-	_mode_option.add_item("PvP 2 на 2", MatchTypes.GameMode.PVP_2V2)
-	_mode_option.add_item("PvPvE (команды + мобы)", MatchTypes.GameMode.PVPVE_TEAMS)
-	_mode_option.custom_minimum_size = Vector2(240, 32)
-	mode_row.add_child(_mode_option)
+	var mode_lbl := Label.new()
+	mode_lbl.text = "Режим: один общий сервер · PvP — в арене на севере"
+	mode_row.add_child(mode_lbl)
 
 	box.add_child(HSeparator.new())
 
@@ -301,24 +292,19 @@ func _apply_transport_visibility() -> void:
 	_lobby_edit.visible = steam
 	_transport_option.disabled = net
 	_join_btn.disabled = net or (steam and _lobby_edit.text.strip_edges() == "")
-	# ФИКС 4.3 (06-ответ): режим матча выбирает ТОЛЬКО хост — у клиента
-	# селектор гасится с пояснением, чтобы не слать бесполезные попытки.
-	var client_mode: bool = net and nm != null and not nm.is_hosting()
-	_mode_option.disabled = client_mode
-	_mode_lbl.text = "Режим (выбирает хост):" if client_mode else "Режим:"
+	# Режимов нет: один общий сервер, PvP определяется зоной на арене.
 
 func _on_host_pressed() -> void:
 	var nm := _net()
 	if nm == null:
 		return
-	var mode: int = _mode_option.get_selected_id()
 	if _transport_is_steam():
-		await _host_steam(nm, mode)
+		await _host_steam(nm)
 	else:
 		var port := int(_port_edit.text.strip_edges())
 		if port <= 0 or port > 65535:
 			port = 7777
-		var err: int = nm.host_game(port, mode)
+		var err: int = nm.host_game(port)
 		if err == OK:
 			_set_status("Хост запущен на порту %d. Ждём игроков." % port, Color(0.6, 1, 0.6))
 		else:
@@ -326,10 +312,10 @@ func _on_host_pressed() -> void:
 		_refresh()
 
 ## Steam-хост: host_game_steam — корутина (лобби создаётся асинхронно).
-func _host_steam(nm: Node, mode: int) -> void:
+func _host_steam(nm: Node) -> void:
 	_host_btn.disabled = true
 	_set_status("Создаём лобби Steam…", Color(0.8, 0.9, 1))
-	var err: int = await nm.host_game_steam(mode)
+	var err: int = await nm.host_game_steam()
 	if err == OK:
 		var lid := String(nm.get_lobby_id())
 		_set_status("Лобби создано. ID: %s — передай другу (Steam-режим → «Лобби»)." % lid, Color(0.6, 1, 0.6))
@@ -446,7 +432,6 @@ func _refresh() -> void:
 	_ip_edit.editable = not net
 	_port_edit.editable = not net
 	_lobby_edit.editable = not net
-	_mode_option.disabled = net
 	if not net:
 		_set_status("Одиночная игра (оффлайн)", Color(1, 1, 1, 0.7))
 	_refresh_duel_targets()

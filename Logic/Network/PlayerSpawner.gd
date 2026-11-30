@@ -198,18 +198,13 @@ func _spawn_for_peer(peer_id: int, slot: int) -> void:
 		player.set_net_peer_id(peer_id)
 
 	host.add_child(player)
-	var nm := _net()
-	var mode: int = int(nm.get("match_mode")) if nm != null else MatchTypes.GameMode.COOP_PVE
-	# Команда/слот — из матча (PRP Фаза 2.3): спавн-позиция = MatchTypes.
-	# spawn_offsets(mode, team, slot). Матч-менеджер не знает пира (гонка RPC)
-	# — видимая деградация с фолбэком, не тихая (PRP правило 6).
+	var mode: int = MatchTypes.GameMode.OPEN_WORLD
+	# Команда/слот — из матча: всегда одно кольцо r=4, все игроки ALPHA.
+	# Матч-менеджер не знает пира (гонка RPC) — видимый фолбэк слота, не тихий.
 	var mm := get_node_or_null("/root/MatchManager")
-	var team: int = _team_of(peer_id)
+	var team: int = MatchTypes.TeamId.TEAM_ALPHA
 	var slot_mm := slot
 	if mm != null:
-		# MatchManager — SSOT режима (PRP п.9): set_mode лобби меняет позицию
-		# спавна даже без изменения match_mode в NetworkManager (гейт 2.2).
-		mode = int(mm.get("mode"))
 		team = int(mm.call("get_team_of", peer_id))
 		var s := int(mm.call("get_slot_of", peer_id))
 		if s < 0:
@@ -312,11 +307,10 @@ func respawn_point_for(peer_id: int) -> Vector3:
 	var offset := Vector3.ZERO
 	var mm := get_node_or_null("/root/MatchManager")
 	if mm != null:
-		var mode: int = int(mm.get("mode"))
-		var team := int(mm.call("get_team_of", peer_id))
 		var slot := int(mm.call("get_slot_of", peer_id))
 		if slot >= 0:
-			offset = MatchTypes.spawn_offsets(mode, team, slot)
+			offset = MatchTypes.spawn_offsets(MatchTypes.GameMode.OPEN_WORLD,
+					MatchTypes.TeamId.TEAM_ALPHA, slot)
 	return Vector3(0, 1, 0) + offset
 
 ## Сервер: поднять игрока после смерти (HP/визуал/позиция), затем разослать
@@ -336,6 +330,14 @@ func respawn_peer(peer_id: int) -> void:
 func _respawn_player_node(player: Node, point: Vector3) -> void:
 	if player.has_method("respawn"):
 		player.call("respawn")
+	# 29.11.26 (07-ответ спеца, решение 9): респавн сбрасывает PvP-флаг —
+	# возрождённый игрок не должен «донашивать» grace и получать урон на
+	# спавне. clear_flag идемпотентен и безопасен на клиенте (флаг там же).
+	var pz := get_node_or_null("/root/PvpZones")
+	if pz != null and pz.has_method("clear_flag"):
+		var pid: Variant = player.get("net_peer_id")
+		if pid != null:
+			pz.call("clear_flag", int(pid))
 	# Позицию пишем ДВАжды: physics-интерполяция и netfox-ролбэк на сервере
 	# могут перезаписать её в следующем тике — отложенный повтор страхует.
 	(player as Node3D).global_position = point
@@ -420,16 +422,12 @@ func _remove_builtin_player(tree: SceneTree) -> void:
 			session.capture(builtin)
 		builtin.queue_free()
 
-func _team_of(peer_id: int) -> int:
-	var nm := _net()
-	var mode: int = int(nm.get("match_mode")) if nm != null else MatchTypes.GameMode.COOP_PVE
-	if mode == MatchTypes.GameMode.COOP_PVE:
-		return MatchTypes.TeamId.TEAM_ALPHA
-	return MatchTypes.TeamId.TEAM_ALPHA if peer_id == 1 else MatchTypes.TeamId.TEAM_BRAVO
+## Один общий сервер: все игроки в одной команде (PvP решает зона).
+func _team_of(_peer_id: int) -> int:
+	return MatchTypes.TeamId.TEAM_ALPHA
 
-## Смена режима/состава матча: синхронизируем team_id в идентичностях
-## уже заспавненных игроков (иначе после set_mode арбитр бьёт по старым
-## командам до респавна).
+## Смена состава матча: синхронизируем team_id в идентичностях уже заспавненных
+## игроков (иначе арбитр бьёт по старым командам до респавна).
 func _on_match_players_changed() -> void:
 	var mm := get_node_or_null("/root/MatchManager")
 	if mm == null:

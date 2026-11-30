@@ -1,14 +1,15 @@
 extends Node
-## Единая точка сетевой жизни (SPEC §2.7): хост/коннект/дисконнект, режим
-## матча, реестр игроков. Транспорт за интерфейсом (PRP Шаг 6.1): ENet/IP —
+## Единая точка сетевой жизни (SPEC §2.7): хост/коннект/дисконнект, реестр
+## игроков. Транспорт за интерфейсом (PRP Шаг 6.1): ENet/IP —
 ## ENetTransport, Steam-лобби — SteamTransport (Шаг 6.2). Меню и спавнер
 ## о конкретном транспорте не знают.
 ##
+## Один общий сервер (решение спеца 07-ответ): режимов нет, PvP включается
+## пространством (PvpZone на арене). `--mode=` оставлен no-op с логом для
+## совместимости со старыми деплой-скриптами.
+##
 ## Инвариант ролей: этот узел НЕ решает «кто локальный игрок» — это делает
 ## NetRole по peer_id. Здесь только транспорт и состояние матча.
-##
-## Оффлайн (сингл) — валидное состояние: peer == OfflineMultiplayerPeer,
-## is_server() == true, режим COOP_PVE. Игра не должна замечать разницы.
 
 signal server_started(port: int)
 signal joined_server(peer_id: int)
@@ -16,7 +17,6 @@ signal connection_failed()
 signal server_disconnected()
 signal peer_joined(peer_id: int)
 signal peer_left(peer_id: int)
-signal match_mode_changed(mode: int)
 ## ФИКС 4.2 (06-ответ): сеть полностью остановлена (leave() хоста). Слушатели
 ## (MatchManager, PlayerSpawner) чистят состояние матча и переспавнивают
 ## оффлайн-персонажа. server_disconnected — отдельный сигнал для клиента.
@@ -31,8 +31,8 @@ const SERVER_PEER_ID := 1
 const TRANSPORT_ENET := "enet"
 const TRANSPORT_STEAM := "steam"
 
-## Режим текущего матча. В оффлайне — кооп.
-var match_mode: int = MatchTypes.GameMode.COOP_PVE
+## Единственный режим: open world. PvP — это зона на карте, а не режим.
+var match_mode: int = MatchTypes.GameMode.OPEN_WORLD
 ## Порт, который слушает хост (для UI и логов).
 var host_port: int = DEFAULT_PORT
 ## Адрес, к которому подключились (клиентская сторона).
@@ -70,7 +70,7 @@ func _ready() -> void:
 		multiplayer.server_disconnected.connect(_on_server_disconnected)
 	_apply_cli_args()
 
-## CLI (тест пинга без UI): `-- --server --port=7777 [--mode=coop|1v1|2v2|pvpve]`
+## CLI (тест пинга без UI): `-- --server --port=7777 [--mode=любой]`
 ## или `-- --connect=1.2.3.4 --port=7777`. Аргументы берём ПОСЛЕ `--`,
 ## чтобы не конфликтовать с флагами движка (--headless и т.п.).
 func _apply_cli_args() -> void:
@@ -78,7 +78,6 @@ func _apply_cli_args() -> void:
 	if args.is_empty():
 		return
 	var port := DEFAULT_PORT
-	var mode := MatchTypes.GameMode.COOP_PVE
 	var address := ""
 	var want_server := false
 	for a in args:
@@ -90,20 +89,17 @@ func _apply_cli_args() -> void:
 		elif arg.begins_with("--connect="):
 			address = arg.substr(10)
 		elif arg.begins_with("--mode="):
-			mode = _parse_mode(arg.substr(7))
+			_parse_mode(arg.substr(7))
 	if want_server:
 		# Отложенно: на момент _ready автолоады-соседи ещё не готовы.
-		host_game.call_deferred(port, mode)
+		host_game.call_deferred(port)
 	elif address != "":
 		join_game.call_deferred(address, port)
 
-static func _parse_mode(name: String) -> int:
-	match name.to_lower():
-		"coop", "coop_pve", "pve": return MatchTypes.GameMode.COOP_PVE
-		"1v1", "pvp_1v1": return MatchTypes.GameMode.PVP_1V1
-		"2v2", "pvp_2v2": return MatchTypes.GameMode.PVP_2V2
-		"pvpve", "pvpe", "pvpve_teams": return MatchTypes.GameMode.PVPVE_TEAMS
-	return MatchTypes.GameMode.COOP_PVE
+## Режимов больше нет — старый флаг --mode честно игнорируется с логом.
+static func _parse_mode(_name: String) -> int:
+	print("[Net] режим один (OPEN_WORLD) — --mode игнорируется")
+	return MatchTypes.GameMode.OPEN_WORLD
 
 var _diag_at: int = 0
 
@@ -126,18 +122,19 @@ func _process(_delta: float) -> void:
 ## ── Хостинг ────────────────────────────────────────────────────────────────
 
 ## Поднять сервер по ENet/IP (listen-сервер: хост сам тоже играет).
-func host_game(port: int = DEFAULT_PORT, mode: int = MatchTypes.GameMode.COOP_PVE) -> Error:
+## Параметр _mode сохранён для совместимости со старыми вызовами и игнорируется.
+func host_game(port: int = DEFAULT_PORT, _mode: int = MatchTypes.GameMode.OPEN_WORLD) -> Error:
 	if not NetRole.is_offline():
 		push_warning("[Net] host_game: уже в сети, сначала leave()")
 		return ERR_ALREADY_IN_USE
 	var t := _make_transport(TRANSPORT_ENET)
-	return _adopt_host(t, t.host(port), port, mode)
+	return _adopt_host(t, t.host(port), port)
 
 
 ## Поднять сервер через Steam-лобби (PRP Шаг 6.2). Лобби создаётся
 ## АСИНХРОННО (сигнал lobby_created), поэтому это корутина — меню ждёт.
 ## Возвращает OK, когда peer привязан к лобби; id лобби — get_lobby_id().
-func host_game_steam(mode: int = MatchTypes.GameMode.COOP_PVE) -> Error:
+func host_game_steam(_mode: int = MatchTypes.GameMode.OPEN_WORLD) -> Error:
 	if not NetRole.is_offline():
 		push_warning("[Net] host_game_steam: уже в сети, сначала leave()")
 		return ERR_ALREADY_IN_USE
@@ -150,7 +147,7 @@ func host_game_steam(mode: int = MatchTypes.GameMode.COOP_PVE) -> Error:
 	if lobby <= 0:
 		push_error("[Net] Steam-лобби не создалось (таймаут/отказ)")
 		return ERR_CANT_CREATE
-	return _adopt_host(t, OK, 0, mode)
+	return _adopt_host(t, OK, 0)
 
 
 ## Подключиться к хосту по IP (тест пинга между городами — проброс порта/VPN).
@@ -322,7 +319,7 @@ func _make_transport(id: String) -> NetworkTransport:
 
 
 ## Общая «приёмка» хоста: peer готов, назначаем и включаем состояние.
-func _adopt_host(t: NetworkTransport, err: int, port: int, mode: int) -> Error:
+func _adopt_host(t: NetworkTransport, err: int, port: int) -> Error:
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = t.get_peer()
@@ -330,8 +327,8 @@ func _adopt_host(t: NetworkTransport, err: int, port: int, mode: int) -> Error:
 	_is_hosting = true
 	host_port = port
 	host_peer_id = SERVER_PEER_ID
-	_set_mode(mode)
-	print("[Net] сервер поднят (%s), порт %d, режим %s" % [t.transport_id(), port, _mode_name(mode)])
+	print("[Net] сервер поднят (%s), порт %d, режим %s" % [
+		t.transport_id(), port, _mode_name(match_mode)])
 	server_started.emit(port)
 	return OK
 
@@ -355,19 +352,12 @@ func _drop_transport() -> void:
 		_transport = null
 
 
-func _set_mode(mode: int) -> void:
-	if match_mode == mode:
-		return
-	match_mode = mode
-	match_mode_changed.emit(mode)
+## Старый сеттер режима оставлен no-op (MatchManager больше не слушает сигнал).
+func _set_mode(_mode: int) -> void:
+	print("[Net] режим один (OPEN_WORLD) — смена режима проигнорирована")
 
-static func _mode_name(mode: int) -> String:
-	match mode:
-		MatchTypes.GameMode.COOP_PVE: return "COOP_PVE"
-		MatchTypes.GameMode.PVP_1V1: return "PVP_1V1"
-		MatchTypes.GameMode.PVP_2V2: return "PVP_2V2"
-		MatchTypes.GameMode.PVPVE_TEAMS: return "PVPVE_TEAMS"
-	return "?"
+static func _mode_name(_mode: int) -> String:
+	return "open world"
 
 func _on_peer_connected(peer_id: int) -> void:
 	print("[Net] подключился пир %d" % peer_id)
