@@ -11,8 +11,9 @@ User=hellarena
 Group=hellarena
 WorkingDirectory=/opt/hellarena
 # Аргументы ПОСЛЕ `--` читает NetworkManager._apply_cli_args
-# (OS.get_cmdline_user_args). Сервер поднимается автолоадом без UI.
-ExecStart=/opt/hellarena/ArenaServer.x86_64 --headless -- --server --port=7777 --mode=pvpve
+# (OS.get_cmdline_user_args). Один общий сервер: режимов нет, PvP — зоной
+# на арене. Сервер поднимается автолоадом без UI.
+ExecStart=/opt/hellarena/ArenaServer.x86_64 --headless -- --server --port=7777
 Restart=on-failure
 RestartSec=5
 # Дедик не должен съедать весь диск логами: Godot пишет в stdout → journald.

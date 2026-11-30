@@ -46,6 +46,33 @@
   окна нажатий (`Logic/RhythmJudge.gd`: Perfect −65..+90 мс, Good
   −140..+165 мс). ССОТ механики — docs/stance_system.md.
 
+### Референсы: networking (добавлено 29.11.26)
+* **Официальные демо:** [godot-demo-projects/networking](https://github.com/godotengine/godot-demo-projects/tree/master/networking) —
+  `multiplayer_pong`, `multiplayer_bomber`, `websocket_*`, `webrtc_*`.
+  Локальная копия для сравнения — `_tmp_probe/godot_demos` (sparse-checkout, не коммитится).
+* **Краткое сравнение с демо (29.11.26):**
+  * Pong: ENet + `@rpc("unreliable")` позиции, authority узла = владелец
+    (`set_multiplayer_authority` рекурсивно), мяч/счёт через `call_local`;
+    НЕТ rollback/предсказания — «slightly out of sync but smooth».
+  * Bomber: `MultiplayerSpawner` + `spawn_function(data)`, `@export synced_position`
+    и `InputsSync` с authority игрока, `move_and_slide` у всех (простое предсказание).
+  * WebSocket multiplayer: `WebSocketMultiplayerPeer`, `@rpc("any_peer")` + серверный
+    guard, `rpc_id(1, ...)`, `call_local` для UI.
+  * WebRTC signaling: JSON JOIN/ID/PEER_CONNECT/OFFER/ANSWER/CANDIDATE/SEAL.
+* **Наша архитектура — что СОВПАДАЕТ с демо:** сервер-авторитет урона/HP/счёта;
+  RPC-запросы клиента с серверным guard; `call_local` для презентации; расстановка
+  персонажа по roster; ENet + RANGE_CODER; ping по RPC-эху; слой транспорта.
+* **Осознанные отличия (не «грязно», а другой уровень задачи):**
+  1. Свой roster/RPC вместо `MultiplayerSpawner` — нужен control над командами,
+     слотами, лоадаутом и респавном (демо-спавнер такого контроля не даёт).
+  2. `NetInputProxy` + netfox `state_properties`/tick-sync вместо `@export`-
+     синх: детерминированная ре-симуляция, нужна для PvP и порталов/варпов.
+  3. Authority корня игрока = сервер (как в демо Bomber для позиции), ввод —
+     через NetInputProxy; эффекты пишут позицию только через tick-warp.
+* **Что реально требует чистки (техдолг, не баг):** `Logic/Network/NetCombat.gd`
+  ~555 строк > лимита 300–500; запланирован распил на NetCombatDamage/NetCombatCast.
+  В демо размеры узлов меньше, потому что нет боёвки/дуэлей/античита.
+
 ### Взято 19.11.26 (батч качества QUEUE Q1-Q7)
 * `occlusion_culling_mesh_lod` → BoxOccluder3D на скаттерах Ада (Q2) + project setting
   occlusion_culling/use_occlusion_culling=true.

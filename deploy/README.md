@@ -45,7 +45,8 @@ sudo systemctl enable --now hellarena-server
 ```
 
 Аргументы запуска читает `NetworkManager._apply_cli_args` (всё после `--`):
-`--server --port=7777 --mode=pvpve` (режимы: coop/1v1/2v2/pvpve).
+`--server --port=7777`. Один общий сервер: режимов нет, PvP включается
+пространством — зоной на арене (север карты). `--mode=` игнорируется с логом.
 
 ## 6. Проверка
 
