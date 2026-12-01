@@ -69,7 +69,7 @@ func tick(delta: float, m) -> void:
 	if _hop_wait <= 0.0:
 		_hop_wait = _rng.randf_range(HOP_MIN_S, HOP_MAX_S)
 		if peaceful and m._mover != null \
-				and m._mover.global_position.y <= m.RIG_HALF_H + 0.1:
+				and m._mover.global_position.y <= m._rig_floor_y + m.RIG_HALF_H + 0.1:
 			m._hop()
 	# Мультиплеер: ближайший живой игрок (был «первый в группе»).
 	var pl: Node3D = TargetSelector.nearest_player(m.get_tree(), m._live_center) as Node3D
