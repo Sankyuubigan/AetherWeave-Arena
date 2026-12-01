@@ -45,6 +45,7 @@ const PUSH_STRENGTH := 10.0 # отжим при давлении (10/9 базы 
 const RIG_CYL_R := 2.0   # радиус ЦИЛИНДРА-мувера: вертикальные стенки не
 # дают закатываться на валуны (сфера r1.6 залезала вверх — вердикт «застревает»)
 const RIG_HALF_H := 0.75 # полу-высота цилиндра (h=1.5): дно мувера = center−0.75
+const RIG_GROUND_PROBE := 40.0 # глубина зонда «где пол» под точкой спавна (м)
 const RIG_MASS := 40.0   # масса мувера
 const RIG_BAND := 0.4    # высота УЗКОГО донного кольца пинов (спец: полоса
 # 1.3 м сминала 222 точки в одну плоскость y=−0.5 — растяжение/разрывы)
@@ -89,6 +90,11 @@ var _eyes: Array = []
 var _eye_fwd := Vector3(0, 0, 1)
 # v6 риг: мувер-цилиндр (RigidBody3D на полу) + узкое пин-кольцо низа.
 var _mover: RigidBody3D = null
+# Y РЕАЛЬНОЙ земли под точкой спавна (зонд луча, не допущение «пол = y0»):
+# на Гнилодолье рельеф поднят до ~10 м — жёсткий RIG_HALF_H ставил мувер
+# ВНУТРЬ холма, он проваливался сквозь тримеш и пин-кольцом утаскивал тело
+# под землю (репорт 23.11.26: «красные желе невидимы, HP тает»).
+var _rig_floor_y := 0.0
 # Q49: HP-компонент (полоска над куполом) + детект-хитбокс (AnimatableBody3D
 # слой 8, заезжает за живым центром — софтбоди в физ-запросах ненадёжен).
 var _health = null
@@ -156,6 +162,10 @@ func _physics_process(delta: float) -> void:
 	# Хитбокс едет за живым центром (его позицию видят рейкаст/АоЕ/снаряды).
 	if _hitbox != null and is_instance_valid(_hitbox):
 		_hitbox.global_position = _live_center
+	# Полоска HP едет за живым верхом купола (узел желе в identity — Sprite3D
+	# полоски в top_level, иначе она висела в origin карты).
+	if _health != null and is_instance_valid(_health):
+		_health.follow(_live_top + Vector3(0, 0.5, 0))
 	# Кольцо пинов каждый тик: оффсеты сглаживаются к посадке, точки двигаются
 	# за мувером; шаг move_point КЛАМПИТСЯ (RIG_MP_SPEED) — оболочку не рвёт
 	# (спец: при рывках move_point растягивал купол → вывороты).
@@ -175,7 +185,8 @@ func _physics_process(delta: float) -> void:
 		_mover.linear_velocity.y = 0.5
 	if _hop_active:
 		_hop_left -= delta
-		if _mover.global_position.y <= RIG_HALF_H + 0.05 or _hop_left <= 0.0:
+		if _mover.global_position.y <= _rig_floor_y + RIG_HALF_H + 0.05 \
+				or _hop_left <= 0.0:
 			_hop_active = false
 	# Глаза едут за «взглядом» на игрока (спец §БАГ-D.3): forward сглаживается,
 	# позиция на передней поверхности купола + look_at (зрачок на −Z).
@@ -537,6 +548,7 @@ func _add_mover_rig() -> void:
 	var bottom := 1e9
 	for i in n:
 		bottom = minf(bottom, get_point_transform(i).y)
+	_rig_floor_y = _probe_ground_y()
 	_mover = RigidBody3D.new()
 	_mover.name = "RigMover"
 	_mover.mass = RIG_MASS
@@ -559,9 +571,9 @@ func _add_mover_rig() -> void:
 	mcs.shape = cyl
 	_mover.add_child(mcs)
 	add_child(_mover)
-	# Дно цилиндра на полу: центр = RIG_HALF_H (пол y=0). Спавн-высота узла
-	# желе y=0.75 ставит дно меша (−0.55) у пола — посадка без рывка.
-	_mover.global_position = Vector3(_home.x, RIG_HALF_H, _home.z)
+	# Дно цилиндра на РЕАЛЬНОЙ земле под железом (не на y=0): спавн-высота узла
+	# желе = пол+0.75 ставит дно меша (−0.55) у пола — посадка без рывка.
+	_mover.global_position = Vector3(_home.x, _rig_floor_y + RIG_HALF_H, _home.z)
 	_rig_rid = get_physics_rid()
 	for i in n:
 		var p: Vector3 = get_point_transform(i)
@@ -573,6 +585,23 @@ func _add_mover_rig() -> void:
 		# лёгкая посадка −RIG_SETTLE (спец §БАГ-B.2).
 		_rig_cur.append(_mover.to_local(p))
 		_rig_tgt.append(_mover.to_local(p) + Vector3(0, -RIG_SETTLE, 0))
+
+## Y земли под точкой спавна: луч вниз по слою WORLD (своё софтбоди исключено).
+## Фолбэк — прежнее допущение «пол = _home.y − RIG_HALF_H» (спавн ровно на
+## RIG_HALF_H над полом) + ГРОМКОЕ предупреждение: молчаливый фолбэк вернул бы
+## баг «тело под землёй».
+func _probe_ground_y() -> float:
+	var space := get_world_3d().direct_space_state
+	var from := _home + Vector3(0, 0.1, 0)
+	var to := _home - Vector3(0, RIG_GROUND_PROBE, 0)
+	var q := PhysicsRayQueryParameters3D.create(from, to, PhysicsLayers.WORLD)
+	var ex: Array[RID] = [get_physics_rid()]
+	q.exclude = ex
+	var hit := space.intersect_ray(q)
+	if hit.is_empty():
+		push_warning("JellyMonster: зонд пола не нашёл землю под %s — фолбэк _home.y" % _home)
+		return _home.y - RIG_HALF_H
+	return (hit["position"] as Vector3).y
 
 ## Area3D-фидер, глаза (см. _add_feeler_area) — прицепы тела.
 func _add_eyes() -> void:

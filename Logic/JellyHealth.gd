@@ -39,8 +39,18 @@ func setup(max_hp: int, bar_y: float) -> void:
 	_sprite = Sprite3D.new()
 	_sprite.texture = viewport.get_texture()
 	_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	# top_level: трансформ узла желе физ-синк сбрасывает в identity, поэтому
+	# полоска-ребёнок висела в origin карты (репорт 23.11.26 «видна только
+	# красная полоска HP»). Позицию ставит JellyMonster через follow().
+	_sprite.top_level = true
 	_sprite.position.y = bar_y
 	add_child(_sprite)
+
+## Полоска едет за ЖИВЫМ верхом купола (зовётся из JellyMonster._physics_process
+## каждый тик — узел желе в identity, локальная позиция бесполезна).
+func follow(pos: Vector3) -> void:
+	if _sprite != null:
+		_sprite.global_position = pos
 
 func take(amount: int) -> void:
 	if is_dead or amount <= 0:
