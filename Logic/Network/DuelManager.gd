@@ -137,9 +137,10 @@ func _server_start_duel(a: int, b: int) -> void:
 	_rpc_duel_started.rpc(duel_id, a, b, pos_a, pos_b)
 	print("[Duel] дуэль %d: пиры %d ↔ %d, кольцо %s / %s" % [duel_id, a, b, pos_a, pos_b])
 
-## Заполняет identity на ВСЕХ машинах + телепорт дуэлянтов на кольцо ТОЛЬКО
-## на сервере — через warp_to (rollback-безопасный, см. PlayerController:
-## прямая запись global_position затирается restore'ом ре-симуляции netfox).
+## Заполняет identity на ВСЕХ машинах + телепорт дуэлянтов на кольцо: сервер
+## варпит обе реплики, клиент-владелец — свою предсказанную (warp_to,
+## rollback-безопасный, см. PlayerController: прямая запись global_position
+## затирается restore'ом ре-симуляции netfox).
 func _apply_duel_started(duel_id: int, a: int, b: int, pos_a: Vector3,
 		pos_b: Vector3) -> void:
 	var spawner := _spawner()
@@ -152,19 +153,31 @@ func _apply_duel_started(duel_id: int, a: int, b: int, pos_a: Vector3,
 	_duel_of_peer[b] = duel_id
 	_set_duel_identity(a, duel_id, spawner)
 	_set_duel_identity(b, duel_id, spawner)
-	# Кольцо: телепорт делает ТОЛЬКО сервер — у него авторитет состояния
-	# (PlayerSpawner: ввод клиентов через NetInputProxy, состояние рассылает
-	# сервер; локальный телепорт клиента затирается серверным стейтом).
+	# Кольцо: на сервере варпим обе реплики (авторитет состояния). Удалённому
+	# ПРЕДСКАЗЫВАЮЩЕМУ клиенту позиция не приезжает вместе со стейтом — его
+	# body симулируется у него, поэтому владелец варпит свою копию локально
+	# (warp_to → _warp_pending/_warp_by_tick, rollback-безопасно).
+	# БАГ СЕТЬ-1 (28.11.26): без клиентской ветки предсказатель не сворачивал
+	# к кольцу и убегал (probe_net_duel_lag: 295–362 м вместо ~8 м).
 	if NetRole.is_server():
 		for pid in [a, b]:
-			var p: Node = spawner.get_player(pid)
-			if p is Node3D and is_instance_valid(p):
-				var target := pos_a if pid == a else pos_b
-				if p.has_method("warp_to"):
-					p.warp_to(target)
-				else:
-					p.global_position = target
+			_warp_duelist(spawner, pid, pos_a if pid == a else pos_b)
+	else:
+		for pid in [a, b]:
+			if NetRole.is_local_player(pid):
+				_warp_duelist(spawner, pid, pos_a if pid == a else pos_b)
 	duel_started.emit(duel_id, a, b)
+
+## Варп одной копии дуэлянта; при отсутствии warp_to (старая ветка) — прямая
+## запись, чтобы гейт не падал на несетевых заглушках.
+func _warp_duelist(spawner: Node, peer_id: int, target: Vector3) -> void:
+	var p: Node = spawner.get_player(peer_id)
+	if not (p is Node3D) or not is_instance_valid(p):
+		return
+	if p.has_method("warp_to"):
+		p.warp_to(target)
+	else:
+		p.global_position = target
 
 func _set_duel_identity(peer_id: int, duel_id: int, spawner: Node) -> void:
 	var p: Node = spawner.get_player(int(peer_id))

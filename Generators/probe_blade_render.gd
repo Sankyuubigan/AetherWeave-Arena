@@ -32,12 +32,9 @@ func _init() -> void:
 	fbox.size = Vector3(30, 0.5, 30)
 	fshape.shape = fbox
 	floor_body.add_child(fshape)
+	# Коллизия есть (персонаж не падает), ВИДИМОЙ плоскости пола нет: на этом
+	# клипе остриё уходит под y=0, и лента взмаха иначе скрыта полом.
 	floor_body.position = Vector3(0, -0.25, 0)
-	var fmi := MeshInstance3D.new()
-	var fmesh := PlaneMesh.new()
-	fmesh.size = Vector2(30, 30)
-	fmi.mesh = fmesh
-	floor_body.add_child(fmi)
 	scene.add_child(floor_body)
 
 	var player = load("res://Scenes/player.tscn").instantiate()
@@ -57,20 +54,29 @@ func _init() -> void:
 
 	var cam := Camera3D.new()
 	scene.add_child(cam)
-	cam.position = Vector3(1.5, 1.7, 3.0)
-	cam.look_at(Vector3(0, 1.3, 0))
+	cam.position = Vector3(1.6, 0.9, 2.2)
+	cam.look_at(Vector3(0, 0.6, 0))
 	cam.current = true
 	for i in 6:
 		await process_frame
 	root.get_texture().get_image().save_png("res://_tmp_probe/q_blade_idle.png")
 	print("PNG1 idle saved")
 
-	# Замах: UB-свинговый оверлей поверх idle-ног.
+	# Замах: UB-свинговый оверлей поверх idle-ног. Ленту взмаха в игре стартует
+	# SpawnBladeEffect на касте; проба зовёт start_swing_trail() напрямую.
 	var anim_comp = player.get_node_or_null("PlayerAnimationComponent")
+	blade_comp.start_swing_trail()
+	var tr: Trail3D = blade_comp.get("_trail")
 	if anim_comp and anim_comp.has_cast_anim("Blade_Swing_A"):
 		anim_comp.play_cast_anim("Blade_Swing_A")
 	for i in 12:
 		await process_frame
+		if tr != null:
+			print("TR[%d] len=%.3f emit=%s tip=%s fps=%d" % [i,
+				tr.get_current_length(), str(tr.is_emitting()),
+				str(tr.global_position), Engine.get_frames_per_second()])
+		if i == 2 or i == 5 or i == 8:
+			root.get_texture().get_image().save_png("res://_tmp_probe/q_blade_trail_%d.png" % i)
 	root.get_texture().get_image().save_png("res://_tmp_probe/q_blade_swing.png")
 	print("PNG2 swing saved")
 	quit(0)

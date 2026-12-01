@@ -4,22 +4,38 @@ extends Node3D
 ## на BoneAttachment3D mixamorig_RightHand: rim (Fresnel) + emission
 ## (StandardMaterial3D), появление — рост от рукояти 0.1 с + искры в ладони,
 ## авто-растворение через LIFETIME + рассыпание искрами. Взмах — slash-дуга
-## VFX + конусный урон. Анимации играет SpawnBladeEffect, не каст-флоу:
-## у скилла cast_anim="" и одно действие на кнопке — материализация/взмах.
+## VFX + конусный урон + лента Trail3D на клинке. Клипы взмахов играет каст-слой
+## очередью A→B (Skill.cast_anim/next_cast_anim), материализацию (Throw) —
+## SpawnBladeEffect хуком pick_cast_anim: одно действие на кнопке.
 
 const EffectDB = preload("res://Logic/Skills/Effect.gd")
 
 const BLADE_COLOR := Color(0.35, 0.85, 1.0)  # аркан; под будущие варианты — огонь/лёд
+## Авто-растворение через LIFETIME секунд после ПОСЛЕДНЕГО действия: каждый
+## каст/взмах продлевает таймер (см. start_swing_trail). Иначе клинок исчезал
+## ровно через 8 с после материализации, даже во время боя (жалоба 01.12).
 const LIFETIME := 8.0
 const SWING_RANGE := 2.6
 const SWING_DAMAGE := 35
 const SWING_HALF_ANGLE_DEG := 55.0
 const SWING_VERTICAL := 2.2
 
+## Лента взмаха (Trail3D, Godot 4.8): emission живёт чуть дольше клипа взмаха,
+## сами секции — TRAIL_LIFETIME (хвост тает). Ширина = примерно длина клинка.
+const TRAIL_SECONDS := 0.42
+const TRAIL_LIFETIME := 0.22
+const TRAIL_WIDTH := 0.45
+## Середина кристалла (0.19..1.19), НЕ остриё: на первом ударе (Blade_Swing_A)
+## остриё первые ~0.2 с уходит под пол (tip.y −0.4 при полу y=0) — лента с
+## острия там физически скрыта. С середины след виден уже в низкой фазе замаха.
+const TRAIL_ATTACH_Y := 0.6
+
 var _attach: BoneAttachment3D
 var _blade: Node3D          # рукоять+клинок, скейл при материализации (пивот = запястье)
 var _light: OmniLight3D
 var _idle_particles: GPUParticles3D
+var _trail: Trail3D         # лента на середине клинка, emission только на взмахе
+var _trail_left := 0.0
 var _active := false
 var _lifetime_left := 0.0
 
@@ -44,11 +60,31 @@ func _ready() -> void:
 	_attach.add_child(_idle_particles)
 
 func _process(delta: float) -> void:
+	if _trail_left > 0.0:
+		_trail_left -= delta
+		if _trail_left <= 0.0 and _trail != null:
+			_trail.emitting = false   # хвост дотаивает за TRAIL_LIFETIME
 	if not _active:
 		return
 	_lifetime_left -= delta
 	if _lifetime_left <= 0.0:
 		dissolve()
+
+## Начать ленту взмаха. Зовёт SpawnBladeEffect в момент каста (начало клипа);
+## повторный вызов ПРОДЛЕВАЕТ emission (max), не обрывая и не укорачивая комбо.
+## duration нужен материализации: жест Throw длиннее взмаха, и лента должна
+## жить весь жест, иначе нажатие во время Throw оставляет «дыру» без ленты.
+func start_swing_trail(duration: float = TRAIL_SECONDS) -> void:
+	if _trail == null or not _active:
+		return
+	# Любой каст/взмах продлевает жизнь клинка. Без этого _lifetime_left тикал
+	# только от материализации: клинок растворялся через 8 с ПРЯМО В БОЮ
+	# (и лента-ребёнок гасла вместе с ним) — «исчезают иногда спустя время,
+	# не сразу» (жалоба юзера 01.12).
+	_lifetime_left = LIFETIME
+	if not _trail.emitting:
+		_trail.emitting = true
+	_trail_left = maxf(_trail_left, duration)
 
 ## Клинок активен (повторный каст скилла = взмах).
 func is_active() -> bool:
@@ -65,6 +101,10 @@ func materialize() -> void:
 	_blade.visible = true
 	_light.visible = true
 	_idle_particles.emitting = true
+	if _trail != null:
+		_trail.clear()
+		_trail.emitting = false
+		_trail_left = 0.0
 	# Рост от рукояти 0.1 с (пивот скейла в запястье — origin _blade).
 	_blade.scale = Vector3(0.06, 0.05, 0.06)
 	var tw := create_tween()
@@ -79,6 +119,10 @@ func dissolve() -> void:
 	_burst_sparks()
 	_light.visible = false
 	_idle_particles.emitting = false
+	if _trail != null:
+		_trail.emitting = false
+		_trail.clear()
+	_trail_left = 0.0
 	var tw := create_tween()
 	tw.tween_property(_blade, "scale", Vector3(0.06, 0.02, 0.06), 0.15) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
@@ -89,9 +133,8 @@ func dissolve() -> void:
 func swing(context: Dictionary) -> int:
 	if _blade == null or not _active:
 		return 0
-	var fwd: Vector3 = context.get("forward_dir", -global_transform.basis.z)
-	fwd.y = 0.0
-	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+	start_swing_trail()   # фолбэк, если эффект не стартовал ленту на касте
+	var fwd := _aim_forward(context)
 	_spawn_arc(fwd)
 	var hits := 0
 	var self_body := get_parent() as CollisionObject3D
@@ -121,6 +164,21 @@ func swing(context: Dictionary) -> int:
 		node.take_damage(SWING_DAMAGE, flat.normalized())
 		hits += 1
 	return hits
+
+## Только VFX взмаха: лента + дуга, БЕЗ урона. Нужен материализации: юзер
+## считает первое нажатие (жест Throw) первым ударом, значит и оно должно
+## показывать ленту и «разрез» (баг 01.12: на первом нажатии эффектов не было).
+func swing_vfx(context: Dictionary) -> void:
+	if _blade == null or not _active:
+		return
+	start_swing_trail()
+	_spawn_arc(_aim_forward(context))
+
+## Направление взмаха из контекста (aim), строго горизонтально.
+func _aim_forward(context: Dictionary) -> Vector3:
+	var fwd: Vector3 = context.get("forward_dir", -global_transform.basis.z)
+	fwd.y = 0.0
+	return fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
 
 func _build_blade() -> Node3D:
 	var root := Node3D.new()
@@ -163,7 +221,39 @@ func _build_blade() -> Node3D:
 	crystal.mesh = cm
 	crystal.position = Vector3(0, 0.69, 0)
 	root.add_child(crystal)
+	_trail = _build_trail()
+	root.add_child(_trail)
 	return root
+
+## Лента клинка (Trail3D): рисует след взмаха. Emission включается
+## только на swing (материализация/бег ленту не рисуют), хвост тает по
+## TRAIL_LIFETIME. ADD-режим — аддитивное свечение поверх сцены, как у арки.
+func _build_trail() -> Trail3D:
+	var t := Trail3D.new()
+	t.position = Vector3(0, TRAIL_ATTACH_Y, 0)
+	t.width = TRAIL_WIDTH
+	var wc := Curve.new()
+	wc.add_point(Vector2(0.0, 1.0))    # голова — полная ширина
+	wc.add_point(Vector2(0.35, 0.85))
+	wc.add_point(Vector2(1.0, 0.0))    # хвост сходит в точку
+	t.width_curve = wc
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
+	g.colors = PackedColorArray([
+		Color(0.85, 0.97, 1.0, 1.0),   # голова: бело-циан
+		Color(BLADE_COLOR, 0.85),
+		Color(0.02, 0.08, 0.2, 0.0),   # хвост: в ноль (ADD — вклад в цвет)
+	])
+	t.color = Color.WHITE
+	t.color_gradient = g
+	t.mesh_alignment = Trail3D.MESH_ALIGNMENT_BILLBOARD
+	t.material_mode = Trail3D.MATERIAL_MODE_ADD
+	t.limit_mode = Trail3D.LIMIT_MODE_LIFETIME
+	t.lifetime = TRAIL_LIFETIME
+	t.min_section_length = 0.02
+	t.emitting = false
+	t.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return t
 
 ## Slash-дуга: веер из квадов перед игроком, эмиссия, фейд 0.25 с.
 ## В мировом пространстве (current_scene) — компонент крутится с игроком,
@@ -202,10 +292,19 @@ func _spawn_arc(fwd: Vector3) -> void:
 	am.emission = BLADE_COLOR
 	am.emission_energy_multiplier = 1.6
 	am.disable_receive_shadows = true
+	# Веер горизонтальный; с игровой камеры (она ВЫШЕ груди) видна его обратная
+	# сторона — с BACK-куллингом разрез пропадал бы совсем (баг 01.12).
+	am.cull_mode = BaseMaterial3D.CULL_DISABLED
 	arc.mesh = st.commit()
 	arc.material_override = am
-	arc.global_transform = Transform3D(Basis(), global_position + Vector3(0, 1.25, 0))
-	arc.basis = Basis(Vector3.UP, atan2(fwd.x, fwd.z)) * arc.basis
+	# Вершины веера УЖЕ построены вдоль мирового fwd (см. d0/d1 выше) — узлу
+	# нужен только перенос. Раньше здесь был ЕЩЁ доворот на atan2(fwd.x,fwd.z):
+	# направление применялось дважды, и «разрез» смотрел не в прицел (баг 01.12).
+	# Высота: origin игрока — ЦЕНТР капсулы (стоя y≈1), грудь ≈ +0.35, а не +1.25
+	# (было: веер висел на y≈2.25, выше головы — жалоба юзера 01.12).
+	# global_transform у узла ВНЕ дерева: локальный transform = заданный (works),
+	# а читать arc.global_position здесь нельзя — getter вернёт Transform3D().
+	arc.global_transform = Transform3D(Basis(), global_position + Vector3(0, 0.35, 0))
 	scene.add_child(arc)
 	var tw := arc.create_tween()
 	tw.set_parallel(true)

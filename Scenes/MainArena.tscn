@@ -121,12 +121,12 @@ size = Vector3(0.25, 1.6, 15.5)
 [sub_resource type="BoxShape3D" id="BoxShape3D_7lsjp"]
 size = Vector3(36, 18, 36)
 
-[node name="MainArena" type="Node3D" unique_id=1939467943]
+[node name="MainArena" type="Node3D" unique_id=485044543]
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=672629909]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=674399743]
 environment = SubResource("Environment_jx8lx")
 
-[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1920531114]
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=760184038]
 transform = Transform3D(0.70710677, -0.4055798, 0.579228, 0, 0.81915206, 0.57357645, -0.70710677, -0.4055798, 0.579228, 0, 0, 0)
 light_color = Color(1, 0.95, 0.88, 1)
 light_energy = 1.1
@@ -135,106 +135,106 @@ shadow_enabled = true
 [node name="Arena" type="StaticBody3D" parent="." unique_id=1504988106 instance=ExtResource("2_61vbw")]
 transform = Transform3D(2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0)
 
-[node name="FloorBacking" type="StaticBody3D" parent="." unique_id=1290281123]
+[node name="FloorBacking" type="StaticBody3D" parent="." unique_id=1326063991]
 script = ExtResource("3_n0p3e")
 
-[node name="@CollisionShape3D@2" type="CollisionShape3D" parent="FloorBacking" unique_id=1095764309]
+[node name="@CollisionShape3D@2" type="CollisionShape3D" parent="FloorBacking" unique_id=1155039342]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -4, -20)
 shape = SubResource("BoxShape3D_o43n5")
 
-[node name="PvpArenaPlate" type="StaticBody3D" parent="." unique_id=1855730138]
+[node name="PvpArenaPlate" type="StaticBody3D" parent="." unique_id=1924295024]
 
-[node name="@CollisionShape3D@3" type="CollisionShape3D" parent="PvpArenaPlate" unique_id=1314036223]
+[node name="@CollisionShape3D@3" type="CollisionShape3D" parent="PvpArenaPlate" unique_id=973323673]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.3, -70)
 shape = SubResource("BoxShape3D_md6ny")
 
-[node name="Visual" type="MeshInstance3D" parent="PvpArenaPlate" unique_id=977646693]
+[node name="Visual" type="MeshInstance3D" parent="PvpArenaPlate" unique_id=843431292]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.27, -70)
 material_override = SubResource("StandardMaterial3D_udbw7")
 mesh = SubResource("BoxMesh_va2h3")
 
-[node name="PvpFence_NorthWall" type="StaticBody3D" parent="." unique_id=536813301]
+[node name="PvpFence_NorthWall" type="StaticBody3D" parent="." unique_id=2060324553]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, -86)
 
-[node name="@CollisionShape3D@4" type="CollisionShape3D" parent="PvpFence_NorthWall" unique_id=2022185985]
+[node name="@CollisionShape3D@4" type="CollisionShape3D" parent="PvpFence_NorthWall" unique_id=348233249]
 shape = SubResource("BoxShape3D_w6ui6")
 
-[node name="Visual" type="MeshInstance3D" parent="PvpFence_NorthWall" unique_id=501982731]
+[node name="Visual" type="MeshInstance3D" parent="PvpFence_NorthWall" unique_id=1071513668]
 material_override = SubResource("StandardMaterial3D_yrfn4")
 mesh = SubResource("BoxMesh_x7wor")
 
-[node name="PvpFence_SouthWallW" type="StaticBody3D" parent="." unique_id=1935445202]
+[node name="PvpFence_SouthWallW" type="StaticBody3D" parent="." unique_id=237354119]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.25, 0.8, -50)
 
-[node name="@CollisionShape3D@5" type="CollisionShape3D" parent="PvpFence_SouthWallW" unique_id=2083818035]
+[node name="@CollisionShape3D@5" type="CollisionShape3D" parent="PvpFence_SouthWallW" unique_id=1917560764]
 shape = SubResource("BoxShape3D_e3qli")
 
-[node name="Visual" type="MeshInstance3D" parent="PvpFence_SouthWallW" unique_id=1059446598]
+[node name="Visual" type="MeshInstance3D" parent="PvpFence_SouthWallW" unique_id=1422105216]
 material_override = SubResource("StandardMaterial3D_yrfn4")
 mesh = SubResource("BoxMesh_hith1")
 
-[node name="PvpFence_SouthWallE" type="StaticBody3D" parent="." unique_id=390570738]
+[node name="PvpFence_SouthWallE" type="StaticBody3D" parent="." unique_id=1165319721]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.25, 0.8, -50)
 
-[node name="@CollisionShape3D@6" type="CollisionShape3D" parent="PvpFence_SouthWallE" unique_id=331615187]
+[node name="@CollisionShape3D@6" type="CollisionShape3D" parent="PvpFence_SouthWallE" unique_id=2039861324]
 shape = SubResource("BoxShape3D_dnpj2")
 
-[node name="Visual" type="MeshInstance3D" parent="PvpFence_SouthWallE" unique_id=500946764]
+[node name="Visual" type="MeshInstance3D" parent="PvpFence_SouthWallE" unique_id=138878368]
 material_override = SubResource("StandardMaterial3D_yrfn4")
 mesh = SubResource("BoxMesh_roavr")
 
-[node name="PvpFence_WestWallN" type="StaticBody3D" parent="." unique_id=1528629319]
+[node name="PvpFence_WestWallN" type="StaticBody3D" parent="." unique_id=1082885725]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 0.8, -78.25)
 
-[node name="@CollisionShape3D@7" type="CollisionShape3D" parent="PvpFence_WestWallN" unique_id=47165290]
+[node name="@CollisionShape3D@7" type="CollisionShape3D" parent="PvpFence_WestWallN" unique_id=1058162409]
 shape = SubResource("BoxShape3D_iypn5")
 
-[node name="Visual" type="MeshInstance3D" parent="PvpFence_WestWallN" unique_id=2122336493]
+[node name="Visual" type="MeshInstance3D" parent="PvpFence_WestWallN" unique_id=331187031]
 material_override = SubResource("StandardMaterial3D_yrfn4")
 mesh = SubResource("BoxMesh_kwnc6")
 
-[node name="PvpFence_WestWallS" type="StaticBody3D" parent="." unique_id=337594047]
+[node name="PvpFence_WestWallS" type="StaticBody3D" parent="." unique_id=1858831507]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 0.8, -57.75)
 
-[node name="@CollisionShape3D@8" type="CollisionShape3D" parent="PvpFence_WestWallS" unique_id=1091673686]
+[node name="@CollisionShape3D@8" type="CollisionShape3D" parent="PvpFence_WestWallS" unique_id=591297099]
 shape = SubResource("BoxShape3D_0yfjq")
 
-[node name="Visual" type="MeshInstance3D" parent="PvpFence_WestWallS" unique_id=1152540958]
+[node name="Visual" type="MeshInstance3D" parent="PvpFence_WestWallS" unique_id=1257466354]
 material_override = SubResource("StandardMaterial3D_yrfn4")
 mesh = SubResource("BoxMesh_ogb6m")
 
-[node name="PvpFence_EastWallN" type="StaticBody3D" parent="." unique_id=891207120]
+[node name="PvpFence_EastWallN" type="StaticBody3D" parent="." unique_id=641088003]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18, 0.8, -78.25)
 
-[node name="@CollisionShape3D@9" type="CollisionShape3D" parent="PvpFence_EastWallN" unique_id=1608003011]
+[node name="@CollisionShape3D@9" type="CollisionShape3D" parent="PvpFence_EastWallN" unique_id=1093398433]
 shape = SubResource("BoxShape3D_uryws")
 
-[node name="Visual" type="MeshInstance3D" parent="PvpFence_EastWallN" unique_id=112674998]
+[node name="Visual" type="MeshInstance3D" parent="PvpFence_EastWallN" unique_id=1644850636]
 material_override = SubResource("StandardMaterial3D_yrfn4")
 mesh = SubResource("BoxMesh_v2256")
 
-[node name="PvpFence_EastWallS" type="StaticBody3D" parent="." unique_id=391332915]
+[node name="PvpFence_EastWallS" type="StaticBody3D" parent="." unique_id=1447676349]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18, 0.8, -57.75)
 
-[node name="@CollisionShape3D@10" type="CollisionShape3D" parent="PvpFence_EastWallS" unique_id=841252270]
+[node name="@CollisionShape3D@10" type="CollisionShape3D" parent="PvpFence_EastWallS" unique_id=1547364033]
 shape = SubResource("BoxShape3D_ud0x6")
 
-[node name="Visual" type="MeshInstance3D" parent="PvpFence_EastWallS" unique_id=1310642196]
+[node name="Visual" type="MeshInstance3D" parent="PvpFence_EastWallS" unique_id=1880233988]
 material_override = SubResource("StandardMaterial3D_yrfn4")
 mesh = SubResource("BoxMesh_efw6r")
 
-[node name="PvpExitHint" type="Label3D" parent="." unique_id=1090598040]
+[node name="PvpExitHint" type="Label3D" parent="." unique_id=1800379292]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.3, -49)
 pixel_size = 0.012
 billboard = 1
 text = "ВЫХОД ИЗ PVP: прыжок/крылья"
 font_size = 64
 
-[node name="PvpArenaZone" type="Area3D" parent="." unique_id=1833486410]
+[node name="PvpArenaZone" type="Area3D" parent="." unique_id=742623734]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7, -68)
 script = ExtResource("4_y3lcr")
 
-[node name="@CollisionShape3D@11" type="CollisionShape3D" parent="PvpArenaZone" unique_id=1885141997]
+[node name="@CollisionShape3D@11" type="CollisionShape3D" parent="PvpArenaZone" unique_id=929996053]
 shape = SubResource("BoxShape3D_7lsjp")
 
 [node name="Player" type="CharacterBody3D" parent="." unique_id=1089626640 instance=ExtResource("5_3l7o5")]
@@ -246,32 +246,32 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, -5)
 script = ExtResource("8_xuslf")
 
 [node name="Training Dummy" type="StaticBody3D" parent="Dummy" unique_id=745009711 instance=ExtResource("9_knhh8")]
-transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0)
+transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, 0, -1, 0)
 script = ExtResource("10_lf0el")
 
-[node name="DummyLine" type="StaticBody3D" parent="." unique_id=954720551 instance=ExtResource("7_kbsp7")]
+[node name="DummyLine" type="StaticBody3D" parent="." unique_id=1885175005 instance=ExtResource("7_kbsp7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 1, -15)
 script = ExtResource("11_130tw")
 
-[node name="DummyTriangle" type="StaticBody3D" parent="." unique_id=1708564087 instance=ExtResource("7_kbsp7")]
+[node name="DummyTriangle" type="StaticBody3D" parent="." unique_id=316759349 instance=ExtResource("7_kbsp7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15, 1, -10)
 script = ExtResource("11_130tw")
 move_type = "complex_polygon"
 move_speed = 16.0
 
-[node name="FriendlyDummy" type="StaticBody3D" parent="." unique_id=1100491890 instance=ExtResource("7_kbsp7")]
+[node name="FriendlyDummy" type="StaticBody3D" parent="." unique_id=1162027939 instance=ExtResource("7_kbsp7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15, 1, 10)
 script = ExtResource("12_ckn3w")
 move_type = "triangle"
 move_speed = 12.0
 
-[node name="FriendlyDummyStill" type="StaticBody3D" parent="." unique_id=1069710637 instance=ExtResource("7_kbsp7")]
+[node name="FriendlyDummyStill" type="StaticBody3D" parent="." unique_id=274018751 instance=ExtResource("7_kbsp7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -11, 1, 10)
 script = ExtResource("12_ckn3w")
 walks = false
 
-[node name="Training Dummy" type="StaticBody3D" parent="FriendlyDummyStill" unique_id=566774025 instance=ExtResource("9_knhh8")]
-transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0)
+[node name="Training Dummy" type="StaticBody3D" parent="FriendlyDummyStill" unique_id=1486449788 instance=ExtResource("9_knhh8")]
+transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, 0, -1, 0)
 script = ExtResource("10_lf0el")
 tint = Color(0.6, 1, 0.6, 1)
 
@@ -287,23 +287,23 @@ script = ExtResource("14_nnnht")
 transform = Transform3D(1.2020816, 0, -1.2020816, 0, 1.7, 0, 1.2020816, 0, 1.2020816, 35.5, 0, 35.5)
 script = ExtResource("14_nnnht")
 
-[node name="SkillForge" type="Area3D" parent="Enchant Table" unique_id=954462780]
+[node name="SkillForge" type="Area3D" parent="Enchant Table" unique_id=19434879]
 script = ExtResource("17_sdoax")
 
 [node name="SoftGround" type="Node3D" parent="." unique_id=1307568141 instance=ExtResource("18_hx8ts")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, -14)
 script = ExtResource("19_0woa2")
 
-[node name="NPCTeleporter" type="StaticBody3D" parent="." unique_id=164705619]
+[node name="NPCTeleporter" type="StaticBody3D" parent="." unique_id=787068666]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 38, 0, 38)
 script = ExtResource("20_4i2go")
 
-[node name="Q22TreeCompare" type="Node3D" parent="." unique_id=311146565]
+[node name="Q22TreeCompare" type="Node3D" parent="." unique_id=1833538878]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -45)
 
 [node name="TreeA_AtlasCards" type="StaticBody3D" parent="Q22TreeCompare" unique_id=582019784 instance=ExtResource("21_2qati")]
 
-[node name="@Label3D@12" type="Label3D" parent="Q22TreeCompare" unique_id=542623920]
+[node name="@Label3D@12" type="Label3D" parent="Q22TreeCompare" unique_id=360653407]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 17.2, 0)
 pixel_size = 0.01
 billboard = 1
@@ -313,7 +313,7 @@ font_size = 96
 [node name="TreeE_OldCloudAtlasB" type="StaticBody3D" parent="Q22TreeCompare" unique_id=199454248 instance=ExtResource("22_pe2qx")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -16, 0, 0)
 
-[node name="@Label3D@13" type="Label3D" parent="Q22TreeCompare" unique_id=269318454]
+[node name="@Label3D@13" type="Label3D" parent="Q22TreeCompare" unique_id=1530665978]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -16, 17.2, 0)
 pixel_size = 0.01
 billboard = 1
@@ -323,7 +323,7 @@ font_size = 96
 [node name="TreeB_StockScanCards" type="StaticBody3D" parent="Q22TreeCompare" unique_id=400186520 instance=ExtResource("23_ttrb7")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 16, 0, 0)
 
-[node name="@Label3D@14" type="Label3D" parent="Q22TreeCompare" unique_id=2127184753]
+[node name="@Label3D@14" type="Label3D" parent="Q22TreeCompare" unique_id=1793796125]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 16, 17.2, 0)
 pixel_size = 0.01
 billboard = 1
@@ -333,7 +333,7 @@ font_size = 96
 [node name="TreeC_MTree" type="StaticBody3D" parent="Q22TreeCompare" unique_id=1183818708 instance=ExtResource("24_gs45t")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 32, 0, 0)
 
-[node name="@Label3D@15" type="Label3D" parent="Q22TreeCompare" unique_id=664123246]
+[node name="@Label3D@15" type="Label3D" parent="Q22TreeCompare" unique_id=376154425]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 32, 17.2, 0)
 pixel_size = 0.01
 billboard = 1
@@ -343,7 +343,7 @@ font_size = 96
 [node name="TreeD_MTreeAtlasA" type="StaticBody3D" parent="Q22TreeCompare" unique_id=447110860 instance=ExtResource("25_2s5gq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 48, 0, 0)
 
-[node name="@Label3D@16" type="Label3D" parent="Q22TreeCompare" unique_id=763279015]
+[node name="@Label3D@16" type="Label3D" parent="Q22TreeCompare" unique_id=975213067]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 48, 17.2, 0)
 pixel_size = 0.01
 billboard = 1

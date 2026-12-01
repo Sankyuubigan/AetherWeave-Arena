@@ -186,8 +186,12 @@ func _init():
 	# Манекен-префаб trellis высотой 1.0 юнита → scale 2 = рост капсулы.
 	# Скрытие капсулы/глушение дубль-хитбокса — NeuroDummyProp._ready: pack() не
 	# сериализует переопределения узлов инстанс-подсцены, инлайн-правки терялись.
+	# Y=-1 (баг 30.11.26 «манекены висят в воздухе»): у корня Dummy origin —
+	# ЦЕНТР капсулы (y=1, подошва коллизии на 0), а у префаба манекена origin в
+	# ПОДОШВЕ. Без сдвига меш стоит на y=1 при полу y=0 — ровно 1 м над землёй.
 	if true: # NEURO_DUMMIES
 		var dummy_prop = load("res://Graphics/Environment/Props/training_dummy/training_dummy.tscn").instantiate()
+		dummy_prop.position = Vector3(0, -1, 0)
 		dummy_prop.scale = Vector3(2, 2, 2)
 		dummy_prop.set_script(load("res://Graphics/NeuroDummyProp.gd"))
 		dummy.add_child(dummy_prop)
@@ -230,8 +234,10 @@ func _init():
 	root.add_child(friendly_still)
 	friendly_still.owner = root
 	# Тоже нейро-манекен, но с зелёным tint — заявка 17.11.26 «зелёная
-	# стоячая мишень для отхила» сохраняет читаемость цвета.
+	# стоячая мишень для отхила» сохраняет читаемость цвета. Y=-1 — тот же
+	# сдвиг origin капсулы/подошвы префаба, что и у стоячего манекена выше.
 	var fstill_prop = load("res://Graphics/Environment/Props/training_dummy/training_dummy.tscn").instantiate()
+	fstill_prop.position = Vector3(0, -1, 0)
 	fstill_prop.scale = Vector3(2, 2, 2)
 	fstill_prop.set_script(load("res://Graphics/NeuroDummyProp.gd"))
 	fstill_prop.set("tint", Color(0.6, 1.0, 0.6))

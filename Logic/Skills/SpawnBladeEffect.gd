@@ -14,6 +14,9 @@ extends "res://Logic/Skills/Effect.gd"
 const BLADE_SCRIPT := "res://Graphics/EnergyBladeComponent.gd"
 const MATERIALIZE_ANIM := "Throw"
 const SWING_ANIM := "Blade_Swing_A"
+## Throw длиннее взмаха (~0.8 с): лента материализации живёт весь жест, иначе
+## после её затухания до конца Throw/очереди видна «дыра» (жалоба юзера 01.12).
+const MATERIALIZE_TRAIL_SECONDS := 0.9
 ## Ударная точка свинга: клип Sword_Regular_A 0.43 с, контакт ≈ середина замаха.
 const SWING_HIT_DELAY := 0.18
 
@@ -36,6 +39,10 @@ func apply(caster: Node, context: Dictionary) -> void:
 		caster.add_child(blade)
 	var anim_comp = caster.get_node_or_null("PlayerAnimationComponent")
 	if blade.is_active():
+		# Ленту взмаха (Trail3D) стартуем на КАСТЕ, а не на ударной точке —
+		# иначе теряется первая половина дуги клипа 0.43 с.
+		if blade.has_method("start_swing_trail"):
+			blade.call("start_swing_trail")
 		# Клип взмаха играет каст-слой (очередь A/B). Здесь — только фолбэк-жест,
 		# если клип не был сыгран каст-слоем (скилл без cast_anim).
 		if str(context.get("cast_anim", "")) == "" \
@@ -52,3 +59,12 @@ func apply(caster: Node, context: Dictionary) -> void:
 		if anim_comp and anim_comp.has_method("play_cast_anim"):
 			anim_comp.play_cast_anim(MATERIALIZE_ANIM)
 		blade.materialize()
+		# 01.12.26: юзер считает ПЕРВОЕ нажатие первым ударом — жест Throw тоже
+		# показывает ленту и «разрез» (урон остаётся только у настоящих взмахов).
+		# Лента живёт весь Throw (0.9 с): нажатие во время жеста ставится в
+		# очередь, и без запаса emission успевает истечь до старта взмаха.
+		if blade.has_method("start_swing_trail"):
+			blade.call("start_swing_trail", MATERIALIZE_TRAIL_SECONDS)
+		await caster.get_tree().create_timer(SWING_HIT_DELAY).timeout
+		if is_instance_valid(blade) and blade.is_active() and blade.has_method("swing_vfx"):
+			blade.call("swing_vfx", context)
