@@ -9,6 +9,7 @@ extends Control
 const ARENA := "res://Scenes/MainArena.tscn"
 const MAIN_MENU := "res://Scenes/MainMenu.tscn"
 const PREVIEW_SCRIPT := "res://Graphics/CharacterPreview.gd"
+const NET_STATUS_SCRIPT := "res://Graphics/CharacterSelectNet.gd"
 
 const COL_OK := Color(0.6, 1, 0.6)
 const COL_ERR := Color(1, 0.4, 0.4)
@@ -31,11 +32,21 @@ var _delete_label: Label
 
 var _preview: SubViewportContainer
 var _selected_id := ""
+## Сетевой слой (роль в сессии, обрыв) — отдельный компонент.
+var _net_status: Node
 
 func _ready() -> void:
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_build()
 	_refresh_list()
+	_watch_network()
+
+func _process(_delta: float) -> void:
+	# Страховка (ui_input_rules §4): экран выбора — меню, мышь всегда VISIBLE.
+	# F3 NetMenu/SettingsMenu при закрытии ставят CAPTURED — без этого гарда
+	# курсор на экране выбора пропадал.
+	if Input.get_mouse_mode() != Input.MOUSE_MODE_VISIBLE:
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 ## ── Автолоады по пути ──────────────────────────────────────────────────────
 
@@ -78,6 +89,33 @@ func _character(id: String) -> Dictionary:
 		return {}
 	var d = cs.call("get_character", id)
 	return d if d is Dictionary else {}
+
+## ── Сеть: роль и обрыв (логика — в CharacterSelectNet.gd) ────────────────
+
+func _watch_network() -> void:
+	_net_status = load(NET_STATUS_SCRIPT).new()
+	_net_status.name = "NetStatus"
+	add_child(_net_status)
+	_net_status.status_changed.connect(_on_net_status)
+	_net_status.play_blocked.connect(_on_play_blocked)
+	_net_status.watch(_net())
+
+func _on_net_status(text: String, kind: String) -> void:
+	_set_status(text, _kind_color(kind))
+
+func _kind_color(kind: String) -> Color:
+	match kind:
+		"ok":
+			return COL_OK
+		"warn":
+			return COL_WARN
+		"err":
+			return COL_ERR
+		_:
+			return COL_INFO
+
+func _on_play_blocked() -> void:
+	_set_buttons_enabled(false)
 
 ## ── Сборка UI ──────────────────────────────────────────────────────────────
 
@@ -354,6 +392,8 @@ func _on_item_selected(idx: int) -> void:
 		cs.call("set_active_character", id)
 
 func _set_buttons_enabled(on: bool) -> void:
+	if _net_status != null and bool(_net_status.get("net_lost")):
+		on = false
 	if _play_btn != null:
 		_play_btn.disabled = not on
 	if _delete_btn != null:
@@ -369,7 +409,9 @@ func _show_skin(skin_id: String) -> void:
 		return
 	var path := String(_skin(skin_id).get("scene", ""))
 	if path == "":
-		push_error("[CharacterSelect] у скина %s нет сцены" % skin_id)
+		# Скин убрали из реестра — превью не строим, но и не молчим.
+		push_warning("[CharacterSelect] у скина %s нет сцены в реестре" % skin_id)
+		_set_status("Скин «%s» недоступен в реестре" % skin_id, COL_WARN)
 		return
 	_preview.call("show_skin", path)
 
@@ -378,6 +420,8 @@ func _show_skin(skin_id: String) -> void:
 func _on_play_pressed() -> void:
 	if _selected_id == "":
 		_set_status("Сначала создай персонажа", COL_WARN)
+		return
+	if _net_status != null and not bool(_net_status.call("can_play", _net())):
 		return
 	var cs := _chars()
 	if cs != null:

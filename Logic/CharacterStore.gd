@@ -35,8 +35,15 @@ func begin_menu_flow() -> void:
 	menu_flow = true
 
 ## Скин для локального игрока ("" — дефолтный). Вне menu_flow всегда "".
+## Скин, которого больше нет в реестре, тоже даёт "": иначе PlayerBuilder
+## молча упал бы в дефолтную модель без следов в логе (предупреждение уже
+## выдано при загрузке в _normalize).
 func get_active_skin_id() -> String:
-	return active_skin_id if menu_flow else ""
+	if not menu_flow or active_skin_id == "":
+		return ""
+	if get_skin(active_skin_id).is_empty():
+		return ""
+	return active_skin_id
 
 ## ── Персонажи ──────────────────────────────────────────────────────────────
 
@@ -140,7 +147,7 @@ func _load() -> void:
 	f.close()
 	var data = JSON.parse_string(text)
 	if not (data is Dictionary):
-		push_error("[CharacterStore] битый JSON в %s" % CHARACTERS_PATH)
+		_quarantine_corrupt("битый JSON")
 		return
 	var arr = data.get("characters", [])
 	if arr is Array:
@@ -182,12 +189,32 @@ func _save() -> void:
 	f.close()
 
 func _normalize(c: Dictionary) -> Dictionary:
+	var skin_id := String(c.get("skin_id", ""))
+	if skin_id != "" and get_skin(skin_id).is_empty():
+		# Скин убрали из реестра: персонаж остаётся, но играть им нельзя —
+		# превью/арена молча дали бы дефолтную модель. Честно логируем.
+		push_warning("[CharacterStore] персонаж «%s» ссылается на неизвестный скин «%s»" % [
+			String(c.get("name", "")), skin_id])
 	return {
 		"id": String(c.get("id", "")),
 		"name": String(c.get("name", "")),
-		"skin_id": String(c.get("skin_id", "")),
+		"skin_id": skin_id,
 		"created_at": String(c.get("created_at", "")),
 	}
+
+## Битый файл НЕ затираем следующим _save(): усечение = потеря персонажей.
+## Переименовываем в user://characters.corrupt-<unix>.json и начинаем с чистого.
+func _quarantine_corrupt(reason: String) -> void:
+	var backup := "user://characters.corrupt-%d.json" % int(Time.get_unix_time_from_system())
+	var err := DirAccess.rename_absolute(
+		ProjectSettings.globalize_path(CHARACTERS_PATH),
+		ProjectSettings.globalize_path(backup))
+	if err != OK:
+		push_error("[CharacterStore] %s в %s, переименовать не удалось (%s) — файл оставлен как есть" % [
+			reason, CHARACTERS_PATH, error_string(err)])
+		return
+	push_error("[CharacterStore] %s в %s — сохранён как %s, начинаем с пустого списка" % [
+		reason, CHARACTERS_PATH, backup])
 
 func _new_id() -> String:
 	var base := "ch_%d" % int(Time.get_unix_time_from_system())
