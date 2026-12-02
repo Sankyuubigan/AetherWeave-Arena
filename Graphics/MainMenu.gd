@@ -9,6 +9,7 @@ extends Control
 ## на имя автолоада не компилируется.
 
 const CHARACTER_SELECT := "res://Scenes/CharacterSelect.tscn"
+const ARENA := "res://Scenes/MainArena.tscn"
 const DEFAULT_PORT := 7777
 
 const COL_OK := Color(0.6, 1, 0.6)
@@ -27,8 +28,20 @@ var _port_lbl: Label
 var _lobby_lbl: Label
 var _join_btn: Button
 var _busy := false
+## CLI-запуск без меню: меню пропущено, UI не собран (см. _is_cli_launch).
+var _cli_launch := false
 
 func _ready() -> void:
+	if _is_cli_launch():
+		# CLI-запуск (`-- --server|--host|--connect=...`): меню не нужно.
+		# UI не строим, мышь не трогаем, menu_flow не включаем — сразу в мир.
+		# Переход ОТЛОЖЕН: NetworkManager поднимает host/коннект тоже через
+		# call_deferred из тех же аргументов, и его вызов уже стоит в очереди
+		# раньше нашего — сеть успевает стартовать до смены сцены.
+		_cli_launch = true
+		print("[MainMenu] CLI launch — сразу в арену, меню пропущено")
+		_go_arena_direct.call_deferred()
+		return
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	var cs := _chars()
 	if cs != null:
@@ -41,6 +54,8 @@ func _ready() -> void:
 		nm.server_disconnected.connect(_on_connection_failed)
 
 func _process(_delta: float) -> void:
+	if _cli_launch:
+		return
 	# Страховка (ui_input_rules §4): в меню мышь всегда VISIBLE.
 	if Input.get_mouse_mode() != Input.MOUSE_MODE_VISIBLE:
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -58,6 +73,28 @@ func _chars() -> Node:
 	if tree == null:
 		return null
 	return tree.root.get_node_or_null("CharacterStore")
+
+## ── CLI / дедик ────────────────────────────────────────────────────────────
+
+## Запуск без меню: dedicated-СБОРКА (`OS.has_feature`) или CLI-аргументы
+## `-- --server|--host` (сервер: так стартуют systemd-юнит и probe_smoke_join)
+## и `-- --connect=<addr>` (headless-клиент для теста пинга).
+## Сцену эти запуски не передают → грузится main_scene (этот экран), и без
+## такого перехода сервер оставался в Control-меню без мира, а CLI-клиент —
+## в меню без подключения.
+func _is_cli_launch() -> bool:
+	if NetRole.is_dedicated_server():
+		return true
+	for a in OS.get_cmdline_user_args():
+		var arg := String(a)
+		if arg == "--server" or arg == "--host" or arg.begins_with("--connect="):
+			return true
+	return false
+
+func _go_arena_direct() -> void:
+	var err := get_tree().change_scene_to_file(ARENA)
+	if err != OK:
+		push_error("[MainMenu] CLI launch: не удалось открыть арену: %s" % error_string(err))
 
 ## ── Сборка UI ──────────────────────────────────────────────────────────────
 
@@ -255,6 +292,10 @@ func _on_host_pressed() -> void:
 		var err: int = await nm.host_game_steam()
 		_busy = false
 		if err == OK:
+			# ID лобби иначе виден только в F3, а его диктуют другу.
+			var lobby_id := String(nm.get_lobby_id())
+			if lobby_id != "" and lobby_id != "0":
+				_set_status("Лобби создано. ID: %s" % lobby_id, COL_OK)
 			_go_to_character_select()
 		elif err == ERR_UNAVAILABLE:
 			_set_status("Steam недоступен (запусти клиент Steam)", COL_ERR)
