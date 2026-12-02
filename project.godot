@@ -23,7 +23,7 @@ config/version="0.1.0"
 ; Файл .ico содержит все требуемые размеры 16/32/48/64/128/256.
 config/windows_native_icon="res://Graphics/icon_arena.ico"
 config/icon="res://Graphics/icon_arena.png"
-run/main_scene="res://Scenes/MainArena.tscn"
+run/main_scene="res://Scenes/MainMenu.tscn"
 config/features=PackedStringArray("4.8")
 
 [autoload]
@@ -37,6 +37,7 @@ PvpIndicator="*res://Graphics/PvpIndicator.gd"
 CameraShake="*res://Logic/CameraShake.gd"
 SettingsMenu="*res://Graphics/SettingsMenu.gd"
 PlayerSession="*res://Logic/PlayerSession.gd"
+CharacterStore="*res://Logic/CharacterStore.gd"
 DamageNumbers="*res://Graphics/DamageNumbers.gd"
 MusicSpectrum="*res://Graphics/MusicSpectrum.gd"
 GraphicsQuality="*res://Graphics/GraphicsQuality.gd"

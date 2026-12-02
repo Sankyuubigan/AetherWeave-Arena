@@ -164,6 +164,18 @@ func _ready():
     # set_process_*input*(false). Локальному — camera.make_current().
     PlayerBuilder.build(self)
 
+    # Скин выбранного персонажа (MainMenu → CharacterSelect). Только локальному
+    # игроку и только если сессия начата из меню: прямой запуск MainArena.tscn
+    # для отладки остаётся со скином по умолчанию (требование ТЗ). Автолоад по
+    # пути — check_parse грузит скрипты поодиночке.
+    if local_control:
+        var chars = get_node_or_null("/root/CharacterStore")
+        if chars != null:
+            var skin_id := String(chars.call("get_active_skin_id"))
+            if skin_id != "" and not PlayerBuilder.set_skin(self, skin_id):
+                push_warning("[PlayerController] скин не применён: %s" % skin_id)
+
+
     # ФИКС 1.3 (06-ответ): в сети ввод собирается в NetworkTime.before_tick_loop
     # — ДО отката/применения состояний netfox (сигнал БЕЗ аргументов). Сбор в
     # _physics_process шёл ПОСЛЕ перезаписи rotation.y серверным стейтом —
