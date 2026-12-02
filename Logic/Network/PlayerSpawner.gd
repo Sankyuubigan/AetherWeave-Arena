@@ -27,6 +27,11 @@ var _local_peer_id: int = 0
 
 var _players: Dictionary = {}  # peer_id -> Node
 var _roster: Array[int] = []
+## Сцена, в которой roster применён последний раз. Смена сцены (меню → арена)
+## убивает игроков вместе со старой сценой, а сетевых сигналов при этом нет —
+## поэтому roster переприменяем сами (см. _process).
+var _last_scene: Node = null
+
 
 ## Автолоад по пути, не по имени: прямая ссылка компилируется только при
 ## загруженном реестре автолоадов (check_parse грузит скрипты поодиночке).
@@ -56,7 +61,18 @@ func _ready() -> void:
 		mm.connect("players_changed", _on_match_players_changed)
 
 func _process(delta: float) -> void:
+	# Смена сцены (MainMenu → CharacterSelect → MainArena): персонажи старой
+	# сцены умерли вместе с ней, сигналов сети нет — roster применяем заново.
+	# ТОЛЬКО в игровой 3D-сцене: в меню (Control) спавнить некуда, а в окне
+	# смены сцены current_scene == null — спавн туда утёк бы в root и пережил
+	# смену сцены (игрок оставался висеть вне арены).
+	var tree := get_tree()
+	if tree != null and tree.current_scene != _last_scene:
+		_last_scene = tree.current_scene
+		if not _roster.is_empty() and tree.current_scene is Node3D:
+			_apply_roster(_roster)
 	var nm := _net()
+
 	if nm == null or not nm.is_networked():
 		return
 	# Пока сеть жива — помним, кто мы. После разрыва get_unique_id() уже
@@ -183,6 +199,11 @@ func _spawn_for_peer(peer_id: int, slot: int) -> void:
 	# молча не работает и гейт не может проверить роли.
 	var host: Node = tree.current_scene if tree.current_scene != null else tree.root
 	if host == null:
+		return
+	# Меню (MainMenu/CharacterSelect) — Control-сцена, не игровая: персонажей
+	# туда не кладём. В -s-прогонах current_scene == null → host = root, гейты
+	# продолжают работать.
+	if tree.current_scene != null and not (tree.current_scene is Node3D):
 		return
 
 	var scene := load(PLAYER_SCENE) as PackedScene
@@ -393,6 +414,9 @@ func _respawn_offline_player() -> void:
 		return
 	var host: Node = tree.current_scene if tree.current_scene != null else tree.root
 	if host == null:
+		return
+	# Меню (Control-сцена) — не игровая сцена: оффлайн-персонажа туда не кладём.
+	if tree.current_scene != null and not (tree.current_scene is Node3D):
 		return
 	var scene := load(PLAYER_SCENE) as PackedScene
 	if scene == null:

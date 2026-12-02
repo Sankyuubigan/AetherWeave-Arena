@@ -1,0 +1,19 @@
+{
+	"version": 1,
+	"skins": [
+		{
+			"id": "Ch24_nonPBR",
+			"display_name": "Странник",
+			"scene": "res://Scenes/Skins/player_skin_Ch24_nonPBR.tscn",
+			"preview": "",
+			"description": "Лёгкий разведчик: быстрый, без тяжёлой брони."
+		},
+		{
+			"id": "Ch45_nonPBR",
+			"display_name": "Страж",
+			"scene": "res://Scenes/Skins/player_skin_Ch45_nonPBR.tscn",
+			"preview": "",
+			"description": "Тяжёлый боец: массивная экипировка, уверенная стойка."
+		}
+	]
+}
