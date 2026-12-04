@@ -8,6 +8,9 @@ extends Area3D
 ## /root/SkillForgeWindow, duck-typed open()/close()/is_open: окно само
 ## управляет мышью по ССОТ docs/ui_input_rules.md, эта зона мышь не трогает.
 
+## Арбитр «в зоне СВОЙ игрок» — SSOT зон взаимодействия (баг t_0046).
+const InteractTarget := preload("res://Logic/InteractTarget.gd")
+
 const WINDOW_PATH := "/root/SkillForgeWindow"
 const ZONE_RADIUS := 1.6  # эфф. ~2.7 м: Area3D ребёнок стола (scale 1.7)
 
@@ -55,13 +58,16 @@ func _make_prompt() -> CanvasLayer:
 
 
 func _on_body_entered(body: Node3D) -> void:
-	if body.name == "Player":
+	# 04.12.26 (баг t_0046): было `body.name == "Player"` — в сети игрок
+	# спавнится как "Player_<peer_id>", поэтому кузница не открывалась в
+	# серверном режиме. Арбитр InteractTarget.is_local_player.
+	if InteractTarget.is_local_player(body):
 		_player_near = true
 		_prompt.visible = true
 
 
 func _on_body_exited(body: Node3D) -> void:
-	if body.name == "Player":
+	if InteractTarget.is_local_player(body):
 		_player_near = false
 		_prompt.visible = false
 		# Уход от стола с открытым окном — авто-закрытие (паттерн NPCTeleporter).
