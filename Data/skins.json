@@ -14,6 +14,48 @@
 			"scene": "res://Scenes/Skins/player_skin_Ch45_nonPBR.tscn",
 			"preview": "",
 			"description": "Тяжёлый боец: массивная экипировка, уверенная стойка."
+		},
+		{
+			"id": "knight_male",
+			"display_name": "Рыцарь",
+			"scene": "res://Scenes/Skins/player_skin_knight_male.tscn",
+			"preview": "",
+			"description": "Рыцарь в полном доспехе: сталь, шлем, тяжёлый шаг."
+		},
+		{
+			"id": "knight_female",
+			"display_name": "Рыцарша",
+			"scene": "res://Scenes/Skins/player_skin_knight_female.tscn",
+			"preview": "",
+			"description": "Рыцарша в полном доспехе: сталь, шлем, тяжёлый шаг."
+		},
+		{
+			"id": "noble_male",
+			"display_name": "Дворянин",
+			"scene": "res://Scenes/Skins/player_skin_noble_male.tscn",
+			"preview": "",
+			"description": "Дворянин в богатых одеждах: ткань, золото, корона."
+		},
+		{
+			"id": "noble_female",
+			"display_name": "Дворянка",
+			"scene": "res://Scenes/Skins/player_skin_noble_female.tscn",
+			"preview": "",
+			"description": "Дворянка в богатых одеждах: ткань, золото, корона."
+		},
+		{
+			"id": "wizard_male",
+			"display_name": "Маг",
+			"scene": "res://Scenes/Skins/player_skin_wizard_male.tscn",
+			"preview": "",
+			"description": "Маг в мантии: посох, капюшон, тайные знаки."
+		},
+		{
+			"id": "wizard_female",
+			"display_name": "Волшебница",
+			"scene": "res://Scenes/Skins/player_skin_wizard_female.tscn",
+			"preview": "",
+			"description": "Волшебница в мантии: посох, капюшон, тайные знаки."
 		}
 	]
 }

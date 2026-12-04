@@ -25,6 +25,12 @@ MainMenu.tscn  →  (host / join через NetworkManager)  →  CharacterSelec
 | `Data/skins.json` | реестр скинов (id, display_name, scene, preview) |
 | `Generators/verify_menu_load.gd` | гейт загрузки сцен/ресурсов/реестра |
 | `Generators/verify_character_store.gd` | гейт карантина битого `characters.json` |
+| `Generators/build_pack_skin.gd` | генератор скин-сцен пака Modular Outfits (`-- <skin_id>|all`) |
+| `Generators/bake_dual_anim_lib.gd` | бейк merged-библиотек: Mixamo-треки + ретаргет на UE-риг |
+| `Generators/anim_retarget_lib.gd` | ретаргет-математика (`name_map` для разных ригов) |
+| `Generators/probe_skin_anim.gd` | гейт: клип реально двигает кости скина (`-- <skin_id>`) |
+| `Graphics/AnimationsLocal/*.res` | merged-библиотеки (`locomotion_dual`, `casts_dual`) |
+| `Graphics/PlayerModelLocal/` | меши/текстуры 6 скинов пака (untracked, ~8 МБ) |
 
 Сцены меню — только корневой `Control` со скриптом; весь UI собирается
 процедурно (правило проекта: `.tscn` руками не правим).
@@ -81,12 +87,18 @@ ID Steam-лобби показывается и в статусе `MainMenu` с�
 `host_game_steam() == OK` (раньше его было видно только в F3), и в статусе
 `CharacterSelect` — его диктуют другу.
 
-## Доступные скины (ровно два, оба рабочие)
+## Доступные скины (8, все рабочие)
 
-| id | display_name | сцена |
-|---|---|---|
-| `Ch24_nonPBR` | Странник | `res://Scenes/Skins/player_skin_Ch24_nonPBR.tscn` |
-| `Ch45_nonPBR` | Страж | `res://Scenes/Skins/player_skin_Ch45_nonPBR.tscn` |
+| id | display_name | риг | сцена |
+|---|---|---|---|
+| `Ch24_nonPBR` | Странник | Mixamo | `res://Scenes/Skins/player_skin_Ch24_nonPBR.tscn` |
+| `Ch45_nonPBR` | Страж | Mixamo | `res://Scenes/Skins/player_skin_Ch45_nonPBR.tscn` |
+| `knight_male` | Рыцарь | UE (Universal Base) | `res://Scenes/Skins/player_skin_knight_male.tscn` |
+| `knight_female` | Рыцарша | UE | `res://Scenes/Skins/player_skin_knight_female.tscn` |
+| `noble_male` | Дворянин | UE | `res://Scenes/Skins/player_skin_noble_male.tscn` |
+| `noble_female` | Дворянка | UE | `res://Scenes/Skins/player_skin_noble_female.tscn` |
+| `wizard_male` | Маг | UE | `res://Scenes/Skins/player_skin_wizard_male.tscn` |
+| `wizard_female` | Волшебница | UE | `res://Scenes/Skins/player_skin_wizard_female.tscn` |
 
 Скин применяется существующим механизмом `PlayerBuilder.set_skin(player, skin_id)`
 (он же используют `rebuild_player_from_skin.gd` и `probe_skin_rig.gd`), поэтому
@@ -96,6 +108,26 @@ ID Steam-лобби показывается и в статусе `MainMenu` с�
 (`local_control == true`) и **только** если сессия начата из меню
 (`CharacterStore.get_active_skin_id() != ""`). Марионетки других пиров пока
 получают скин по умолчанию — см. follow-up ниже.
+
+### Два рига — одна библиотека анимаций
+
+Скины пака сидят на риге **Universal Base Character** (65 костей: `pelvis`,
+`spine_01`, `thigh_l`, `hand_l`, ...), старые скины — на **Mixamo**
+(`mixamorig_Hips`, `mixamorig_LeftUpLeg`, ...). Клипы в проекте — Mixamo.
+
+Решение: `Generators/bake_dual_anim_lib.gd` собирает **merged-библиотеки**
+`Graphics/AnimationsLocal/locomotion_dual.res` (18 клипов) и `casts_dual.res`
+(66 клипов): в каждом клипе лежат и оригинальные Mixamo-треки, и те же клипы,
+ретаргетнутые на UE-кости (`Generators/anim_retarget_lib.gd` + `NAME_MAP` из 22 пар).
+Несовпавшие треки Godot молча игнорирует, поэтому один файл обслуживает оба рига.
+
+Подключение: `Graphics/PlayerAnimationComponent.gd` (локомоция) и
+`Graphics/CastAnimationLayer.gd` (касты) грузят dual-библиотеку, если она есть,
+иначе падают на исходную (`shared_animations.res` / `ual_casts_test.res`).
+
+**Важно:** «клип есть в библиотеке» ≠ «клип играет». Несовпавший трек не даёт
+ошибки, поэтому нужен `Generators/probe_skin_anim.gd` — он проигрывает клип и
+меряет угол поворота костей (PASS только если кость реально двигается).
 
 ## Данные персонажей
 
@@ -128,20 +160,43 @@ ID Steam-лобби показывается и в статусе `MainMenu` с�
 `get_active_skin_id()` возвращает `""` — игрок получит дефолтную модель вместо
 молчаливого падения `PlayerBuilder.set_skin`. Миграции нет (по ТЗ).
 
-## Modular Character Outfits — ЗАБЛОКИРОВАНО (follow-up)
+## Modular Character Outfits — 6 скинов собраны
 
-Пак `Modular Character Outfits - Fantasy[Standard]` **утрачен безвозвратно**:
-raw-исходники не пережили инцидент с worktree. Восстанавливать нечем, поэтому
-галерея скинов — только два скина выше.
+Пак `Modular Character Outfits - Fantasy[Standard]` (CC0) лежит в
+`Graphics/PlayerModel/raw/Modular Character Outfits - Fantasy/` (junction на
+основной репо — **только чтение**, ничего туда не пишем).
 
-Чтобы вернуть модульные аутфиты, нужен отдельный follow-up:
-1. Достать пак заново (магазин/бэкап) и положить FBX в `Graphics/PlayerModel/raw/`.
-2. Риг пака — **Universal Base Character**, анимации в проекте — Mixamo
-   (`shared_animations.res`). Нужен ретаргет Universal Base → Mixamo
-   (по аналогии с `retarget_soma_anims.gd`), иначе скелет не совпадёт с
-   `Skeleton3D` скин-сцен и анимации не заиграют.
-3. Собрать скин-сцены через `rebuild_player_from_skin.gd` и добавить записи в
-   `Data/skins.json` — UI подхватит их автоматически (галерея строится из реестра).
+Из него собраны 6 скин-сцен (`Generators/build_pack_skin.gd`):
+
+```
+"$GODOT" --headless --path "$WT" -s res://Generators/build_pack_skin.gd -- all
+```
+
+Что делает генератор:
+1. Грузит outfit-FBX и base-body-FBX напрямую из пака (`FBXDocument`, без импорта).
+2. **Убирает промежуточный `Armature`** (`_flatten_armature`): скелет становится
+   прямым ребёнком корня скина, а трансформ Armature (Z-up→Y-up) запекается в
+   сам скелет. Без этого иерархия `PlayerModel/Armature/Skeleton3D` не совпадает
+   с путями треков `Skeleton3D:<кость>` — ни один клип не играет (проверено:
+   `pose_changes=NO`). Это главная грабля пайплайна.
+3. Берёт голову/глаза/брови из base-body (в аутфите головы нет), репарент
+   мешей на скелет с сохранением `global_transform`.
+4. Материалы: `MI_Knight/Noble/Wizard` → `ORMMaterial3D` (R=AO, G=Rough, B=Metal),
+   `MI_Regular_*`/`MI_Superhero_*`/`MI_Hair_*`/`MI_Eyes` → `StandardMaterial3D`.
+5. Текстуры — без `--import` (он запрещён: junction + риск сканирования 15–30 мин):
+   `Image.load_from_file` → resize → `compress(S3TC)` → `ImageTexture` →
+   `ResourceSaver.save` в `Graphics/PlayerModelLocal/tex/*.res`.
+6. Меши сохраняются с `FLAG_COMPRESS` в `Graphics/PlayerModelLocal/<id>/`.
+
+Анимации для UE-рига — см. раздел «Два рига — одна библиотека анимаций».
+
+### Follow-up по паку
+
+- **Одежда не модульная**: скин = целый outfit-FBX, переодевания частей нет.
+  Для модульности нужно собирать меши по именам частей и хранить выбор в
+  `characters.json`.
+- **Превью — только 3D** (см. ограничения ниже).
+- **Скин других пиров не реплицируется** — см. ограничения ниже.
 
 ## Известные ограничения / follow-up
 
@@ -195,14 +250,21 @@ WT="D:/Projects/_fleet_worktrees/t_0038"
 "$GODOT" --headless --path "$WT" res://Scenes/MainArena.tscn --quit-after 180
 # 6. Дедик/CLI: меню должно быть пропущено, мир — создан
 "$GODOT" --headless --path "$WT" res://Scenes/MainMenu.tscn --quit-after 180 -- --server --port=17851
+# 7. Анимации скина: клип реально двигает кости (оба рига)
+"$GODOT" --headless --path "$WT" -s res://Generators/probe_skin_anim.gd -- knight_male   # → PROBE PASS
+"$GODOT" --headless --path "$WT" -s res://Generators/probe_skin_anim.gd -- Ch24_nonPBR   # → PROBE PASS
 ```
 
 ### Живая проверка (с окном)
 
 1. `godot --path <worktree>` → открывается MainMenu (мышь видна, курсор свободен).
 2. «Создать игру» → экран выбора персонажа.
-3. «Создать персонажа» → имя + скин → «Создать» → персонаж в списке, превью крутится.
+3. «Создать персонажа» → имя + скин (в галерее 8 скинов) → «Создать» → персонаж в списке, превью крутится.
 4. «Играть» → арена, мышь захвачена, персонаж с выбранным скином.
+   **Проверить анимацию нового скина** (Рыцарь/Дворянин/Маг): персонаж должен
+   дышать в Idle, бежать в Run (не «стеклянная кукла» в T-позе) и махать рукой
+   на касте. Если стоит T-поза — сломан ретаргет/иерархия скелета, гейт
+   `probe_skin_anim.gd` покажет FAIL.
 5. F3 в игре → сетевое меню работает как раньше (Esc только отпускает мышь,
    `leave()` в F3 остаётся в текущей сцене — в MainMenu он НЕ возвращает).
 6. **Возврат в меню** — только кнопкой «В меню» на экране выбора персонажа
