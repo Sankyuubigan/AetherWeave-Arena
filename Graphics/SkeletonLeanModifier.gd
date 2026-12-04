@@ -18,14 +18,32 @@ var anim_comp: Node = null  # PlayerAnimationComponent (пружины)
 var _spine_i := -1
 var _spine1_i := -1
 var _hips_i := -1
+var _skel_ref: Skeleton3D = null  # скелет, на котором индексы актуальны
 
-func _ready() -> void:
-	var skel := get_skeleton()
-	if skel == null:
+## Имена костей в двух ригах: Mixamo (Ch24/Ch45) и UE (knight/noble/wizard).
+const SPINE_NAMES := ["mixamorig_Spine", "spine_01"]
+const SPINE1_NAMES := ["mixamorig_Spine1", "spine_02"]
+const HIPS_NAMES := ["mixamorig_Hips", "pelvis"]
+
+## Индексы костей резолвятся ЛЕНИВО и заново при смене скелета.
+## Причина (t_0057): PlayerBuilder.set_skin переносит модификатор на другой
+## скелет, _ready() при этом НЕ вызывается повторно — закэшированные индексы
+## старого рига указывали на чужие кости (сдвиг на 1: pelvis/spine_01/root
+## вместо spine_01/spine_02/pelvis) и наклон корпуса уродовал позу UE-скина.
+func _resolve(skel: Skeleton3D) -> void:
+	if skel == _skel_ref:
 		return
-	_spine_i = skel.find_bone("mixamorig_Spine")
-	_spine1_i = skel.find_bone("mixamorig_Spine1")
-	_hips_i = skel.find_bone("mixamorig_Hips")
+	_skel_ref = skel
+	_spine_i = _first_bone(skel, SPINE_NAMES)
+	_spine1_i = _first_bone(skel, SPINE1_NAMES)
+	_hips_i = _first_bone(skel, HIPS_NAMES)
+
+static func _first_bone(skel: Skeleton3D, names: Array) -> int:
+	for n in names:
+		var i := skel.find_bone(n)
+		if i >= 0:
+			return i
+	return -1
 
 func _process_modification_with_delta(_delta: float) -> void:
 	if anim_comp == null:
@@ -33,6 +51,7 @@ func _process_modification_with_delta(_delta: float) -> void:
 	var skel := get_skeleton()
 	if skel == null:
 		return
+	_resolve(skel)
 	var lean: float = anim_comp.lean_amount
 	var bank: float = anim_comp.bank_amount
 	var dip: float = anim_comp.dip_amount

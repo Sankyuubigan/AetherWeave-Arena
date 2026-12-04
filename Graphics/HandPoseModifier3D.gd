@@ -15,23 +15,36 @@ var preset: String = "RELAXED"
 var side_filter: String = ""
 
 var _bones: Array = []       # [ [idx, seg, finger, side], ... ] на 30 фаланг
+var _skel_ref: Skeleton3D = null
 
-func _ready() -> void:
-	var skel := get_skeleton()
-	if skel == null:
+## Индексы фаланг резолвятся ЛЕНИВО и заново при смене скелета.
+## Причина (t_0057): PlayerBuilder.set_skin переносит модификатор на другой
+## скелет, _ready() повторно НЕ вызывается — закэшированные индексы старого
+## рига били бы по чужим костям. Плюс поддержка UE-имён фаланг.
+func _resolve(skel: Skeleton3D) -> void:
+	if skel == _skel_ref:
 		return
+	_skel_ref = skel
+	_bones.clear()
 	for side in ["Left", "Right"]:
 		for finger in HPL.FINGERS:
 			for seg in [1, 2, 3]:
 				var idx := skel.find_bone(HPL.bone_name(side, finger, seg))
+				if idx < 0:
+					idx = skel.find_bone(_ue_bone_name(side, finger, seg))
 				if idx >= 0:
 					_bones.append([idx, seg, finger, side])
 
+## UE-риг: thumb_01_l / index_01_l / middle_01_l / ring_01_l / pinky_01_l
+static func _ue_bone_name(side: String, finger: String, seg: int) -> String:
+	return "%s_%02d_%s" % [finger.to_lower(), seg, "l" if side == "Left" else "r"]
+
 func _process_modification_with_delta(_delta: float) -> void:
-	if weight <= 0.001 or _bones.is_empty():
-		return
 	var skel := get_skeleton()
 	if skel == null:
+		return
+	_resolve(skel)
+	if weight <= 0.001 or _bones.is_empty():
 		return
 	for b in _bones:
 		if side_filter != "" and b[3] != side_filter:
