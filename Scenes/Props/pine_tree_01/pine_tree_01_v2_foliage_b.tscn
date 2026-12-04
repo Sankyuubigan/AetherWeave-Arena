@@ -1,0 +1,29 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://Scenes/Props/pine_tree_01/pine_tree_01_v2_foliage_mesh_1.res" id="1_60ef0"]
+[ext_resource type="ArrayMesh" path="res://Graphics/Environment/Props/pine_tree_01/pine_tree_01_v2_foliage_b_mesh_0.res" id="2_8v1c7"]
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_3var4"]
+points = PackedVector3Array(-0.35380116, 11.787479, -3.2161932, 0.10012865, 10.651831, 3.8266125, -0.12652493, 10.651831, 3.8266125, 0.5534358, -0.022971153, -0.48965675, 3.0534744, 11.787479, -1.3982725, -2.8532171, 12.469152, 0.6450788, -2.625941, 5.8843884, -1.3982725, 2.8261983, 7.471164, 1.7811931, 1.4631635, 14.5155945, 0.87188804, -0.80835366, 4.748741, 2.4623103, 0.5534358, 6.7923374, -2.9886947, -1.9441123, 12.695427, -2.7611961, 2.598922, 5.8843884, -0.9439646, -1.9441123, 6.1106644, 2.0086918, 3.0534744, 9.970158, 2.0086918, 1.4631635, 12.695427, -2.7611961, 0.32678223, -0.022971153, 0.19214971, 3.0534744, 5.6566896, 0.6450788, 1.008611, 13.604799, 2.4623103, -3.0804935, 9.742459, -1.1714633, 0.10012865, 4.748741, 2.4623103, -2.1707659, 6.5660615, -2.0800788, -2.625941, 6.3383627, 0.41758016, -0.12652493, 13.604799, 2.4623103, -2.3986647, 13.1508255, -0.26215816, 2.3710232, 12.469152, -2.3061988, 0.10012865, -0.022971153, -0.48965675, 3.0534744, 11.787479, 0.41758016, 3.2807508, 9.060786, -0.035348922, 0.5534358, -0.022971153, 0.19214971, 0.10012865, 7.020036, 3.1441166, 2.1443696, 5.6566896, -1.3982725)
+
+[node name="Pine Tree 01 V 2 Foliage B" type="StaticBody3D" unique_id=199454248]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1215651425]
+shape = SubResource("ConvexPolygonShape3D_3var4")
+
+[node name="Graphics" type="Node3D" parent="." unique_id=768399230]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.0891835, 0)
+
+[node name="pine_tree_01_b_LOD0_001" type="MeshInstance3D" parent="Graphics" unique_id=1254352817]
+visibility_range_end = 350.0
+visibility_range_end_margin = 28.0
+visibility_range_fade_mode = 1
+mesh = ExtResource("1_60ef0")
+skeleton = NodePath("")
+
+[node name="FoliageCards" type="MeshInstance3D" parent="Graphics" unique_id=738595388]
+visibility_range_end = 350.0
+visibility_range_end_margin = 28.0
+visibility_range_fade_mode = 1
+mesh = ExtResource("2_8v1c7")
+skeleton = NodePath("")

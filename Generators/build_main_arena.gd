@@ -313,7 +313,7 @@ func _init():
 	# дальше декоративные горы y≈14). z=-45 = край пола, вокруг пусто.
 	q22_root.position = Vector3(0, 0, -45)
 	root.add_child(q22_root)
-	var tree_a = load("res://Graphics/Environment/Props/pine_tree_01/pine_tree_01_v4_cone_a.tscn").instantiate()
+	var tree_a = load("res://Scenes/Props/pine_tree_01/pine_tree_01_v4_cone_a.tscn").instantiate()
 	tree_a.name = "TreeA_AtlasCards"
 	q22_root.add_child(tree_a)
 	var lbl := Label3D.new()
@@ -328,7 +328,7 @@ func _init():
 	# (v2-метод: 550 карточек по вокселям скана, до конуса) + атлас B (CC0).
 	# 6531 трис — как у старых A/B. Слот слева от A (справа ряда пол кончается
 	# на x≈50, рейкаст GCHK2).
-	var tree_e = load("res://Graphics/Environment/Props/pine_tree_01/pine_tree_01_v2_foliage_b.tscn").instantiate()
+	var tree_e = load("res://Scenes/Props/pine_tree_01/pine_tree_01_v2_foliage_b.tscn").instantiate()
 	tree_e.name = "TreeE_OldCloudAtlasB"
 	tree_e.position = Vector3(-16, 0, 0)
 	q22_root.add_child(tree_e)
@@ -342,7 +342,7 @@ func _init():
 	# Q22-B (20.11.26): ель с атласом из CC0-фотоскана иголок (ambientCG
 	# PineNeedles001, журнал в docs/asset_sources.md) — тот же скелет/карточки,
 	# отлична только текстура: 3 пучка тонированы в хвойный зелёный + 1 «сухой».
-	var tree_b = load("res://Graphics/Environment/Props/pine_tree_01/pine_tree_01_v4_cone_b.tscn").instantiate()
+	var tree_b = load("res://Scenes/Props/pine_tree_01/pine_tree_01_v4_cone_b.tscn").instantiate()
 	tree_b.name = "TreeB_StockScanCards"
 	tree_b.position = Vector3(16, 0, 0)
 	q22_root.add_child(tree_b)
