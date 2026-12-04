@@ -175,7 +175,7 @@ def read_acc_idx(js, buf, acc_idx):
     return list(struct.unpack_from(fmt % n, buf, off))
 
 
-def trim_tree(js, buf, node_i, rmax, ymax):
+def trim_tree(js, buf, node_i, rmax, ymax, ax, az):
     """CONE-режим: ветки скана торчат из-под конус-конверта карточек
     («антенны» на рендере v4-пробы). Треугольники дерева b остаются только
     внутри конверта (r <= profile(y) + 0.15) или у оси (ствол). Новые
@@ -202,7 +202,10 @@ def trim_tree(js, buf, node_i, rmax, ymax):
                 check.append(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2))
             ok = True
             for v in check:
-                r = math.hypot(v[0], v[2])
+                # Q22-FIX (t_0051): r от ОСИ дерева (ax,az), а не от мирового
+                # нуля. Ствол скана смещён от нуля (x≈0.25) → старый r≈0.45
+                # вырезал ствол конусом, крона висела в воздухе.
+                r = math.hypot(v[0] - ax, v[2] - az)
                 if r < 0.35:
                     continue  # ствол у оси — всегда остаётся
                 prof = rmax * (1.0 - min(1.0, max(0.0, v[1] / ymax))) ** CONE_POWER
@@ -266,7 +269,7 @@ def main():
     av = len(js["bufferViews"])
     js["bufferViews"].extend(views)
     if CONE:
-        tb, tv = trim_tree(js, buf, node_i, rmax, ymax)
+        tb, tv = trim_tree(js, buf, node_i, rmax, ymax, ax, az)
         shift = len(blob)
         for v in tv:
             v["byteOffset"] += shift

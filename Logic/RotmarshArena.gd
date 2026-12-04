@@ -27,7 +27,7 @@ const JellyScript = preload("res://Logic/JellyMonster.gd")
 const BOUNCE_SCENE := "res://Graphics/Environment/Props/mushroom_bounce/mushroom_bounce.tscn"
 # Скины деревьев каталога (Q22-слоты, foot-origin контракт Q47-F: низ AABB = 0).
 const TREE_PREFABS := [
-	"res://Graphics/Environment/Props/pine_tree_01/pine_tree_01_v2_foliage_b.tscn",
+	"res://Scenes/Props/pine_tree_01/pine_tree_01_v2_foliage_b.tscn",
 	"res://Graphics/Environment/Props/spruce_mtree/spruce_mtree.tscn",
 ]
 # Оффсеты членов стаи (диаметр мувера 4 м → шаг ≥4.4, иначе расталкивание).
