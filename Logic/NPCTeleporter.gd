@@ -4,6 +4,9 @@ extends StaticBody3D
 ## карт из MAPS (тот же функционал, что был у TeleportMenu по клавише I).
 ## Стоит на всех картах: MainArena, ProceduralArena, HellArena, RotmarshArena.
 
+## Арбитр «в зоне СВОЙ игрок» — SSOT зон взаимодействия (баг t_0046).
+const InteractTarget := preload("res://Logic/InteractTarget.gd")
+
 const MAPS := [
 	{"title": "Главная арена", "path": "res://Scenes/MainArena.tscn"},
 	{"title": "Процедурная арена", "path": "res://Scenes/ProceduralArena.tscn"},
@@ -61,11 +64,16 @@ func _ready():
 	add_child(_dialog)
 
 func _on_body_entered(body: Node) -> void:
-	if body.name == "Player":
+	# 04.12.26 (баг t_0046): здесь стояло `body.name == "Player"` — в сети
+	# штатный PlayerSpawner удаляет и спавнит копии "Player_<peer_id>",
+	# поэтому зона не срабатывала НИ У КОГО и Z не нажимался. Арбитр
+	# (группа + local_control) берёт только СВОЕГО игрока — чужая марионетка
+	# на моём экране подсказку не включает.
+	if InteractTarget.is_local_player(body):
 		_player_near = true
 
 func _on_body_exited(body: Node) -> void:
-	if body.name == "Player":
+	if InteractTarget.is_local_player(body):
 		_player_near = false
 
 func _physics_process(_delta: float) -> void:
