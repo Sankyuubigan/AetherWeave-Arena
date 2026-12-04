@@ -191,4 +191,69 @@ func _go(path: String) -> void:
 		return
 	_changing = true
 	_close_dialog()
-	get_tree().change_scene_to_file(path)
+	# КОРЕНЬ (t_0053): раньше здесь был синхронный change_scene_to_file на main
+	# thread — окно «Ад» вешало кадр на всю загрузку+парсинг+импорт тяжёлой
+	# сцены (серый экран, ввод мёртв, _changing залипал навсегда при сбое).
+	# Теперь: фоновая загрузка (main thread живёт), оверлей прогресса, и
+	# гарантированный откат флага при любом статусе кроме LOADED.
+	var req := ResourceLoader.load_threaded_request(path, "PackedScene", true)
+	if req != OK:
+		push_error("NPCTeleporter: load_threaded_request '%s' failed err=%d" % [path, req])
+		_changing = false
+		return
+	_transition(path)
+
+## Асинхронный переход: кадры крутятся, юзер видит прогресс, ввод не блокируется.
+## Любой сбой → лог + снятие оверлея + _changing=false (телепорт остаётся живым).
+func _transition(path: String) -> void:
+	var overlay := _make_transition_overlay()
+	var guard := 0
+	while guard < 3600:
+		guard += 1
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+		var status := ResourceLoader.load_threaded_get_status(path)
+		if status == ResourceLoader.THREAD_LOAD_LOADED:
+			break
+		if status != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			push_error("NPCTeleporter: threaded load '%s' status=%d" % [path, status])
+			overlay.queue_free()
+			_changing = false
+			return
+	if guard >= 3600:
+		push_error("NPCTeleporter: threaded load '%s' timeout" % path)
+		overlay.queue_free()
+		_changing = false
+		return
+	var packed = ResourceLoader.load_threaded_get(path)
+	if packed == null:
+		push_error("NPCTeleporter: load_threaded_get '%s' returned null" % path)
+		overlay.queue_free()
+		_changing = false
+		return
+	overlay.queue_free()
+	var err := get_tree().change_scene_to_packed(packed)
+	if err != OK:
+		push_error("NPCTeleporter: change_scene_to_packed '%s' failed err=%d" % [path, err])
+	# Сцена сменилась — этот узел уже вне дерева; флаг нужен только если
+	# переход не состоялся, чтобы диалог не умер навсегда.
+	if is_inside_tree():
+		_changing = false
+
+## Оверлей «Переход...» слоя 100: единственный визуальный признак того, что
+## игра жива во время фоновой загрузки (серый экран без него = нет кадра).
+func _make_transition_overlay() -> CanvasLayer:
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	add_child(layer)
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	var label := Label.new()
+	label.text = "Переход..."
+	label.custom_minimum_size = Vector2(260.0, 48.0)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	panel.add_child(label)
+	layer.add_child(panel)
+	return layer
