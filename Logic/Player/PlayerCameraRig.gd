@@ -44,6 +44,15 @@ func bind(p_body: CharacterBody3D, p_arm: Node3D, p_cam: Camera3D) -> void:
     shoulder = spring_arm.position
     cam_pitch = spring_arm.rotation.x  # стартовый наклон из сцены
     spring_arm.top_level = true
+    # ФИКС t_0055 (сетевая дёрготня персонажа): пивот камеры пишется КАЖДЫЙ
+    # кадр рендера из _process (см. _process ниже). При project.godot
+    # physics_interpolation=true движок ДОПОЛНИТЕЛЬНО интерполирует трансформ
+    # между физ-тика́ми, т.е. подставляет СТАРЫЙ снапшот вместо только что
+    # выставленного — на экране это рывки камеры/перса при движении (мир при
+    # этом гладкий: он рисуется без ручных записей). Узел, которым владеет
+    # рендер-кадр, обязан быть ИСКЛЮЧЁН из движковой интерполяции: позицию он
+    # и так берёт из body.get_global_transform_interpolated() — уже сглаженной.
+    spring_arm.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 
 ## Мышь: pitch — только в скаляр (rotate_x по узлу в Фазе 1 работал по
 ## маппнутому базису, и эйлер от него инвертировал управление).

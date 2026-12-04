@@ -262,6 +262,15 @@ static func _ensure_net_sync(player: Node) -> void:
         ] as Array[String])
         player.add_child(ti)
         ti.call("process_settings")
+        # ФИКС t_0055 (дёрготня персонажа в сети): TickInterpolator пишет
+        # position/rotation в _process (кадр рендера), а при
+        # physics_interpolation=true движок ДОПОЛНИТЕЛЬНО интерполирует
+        # трансформ из физ-тика — два механизма спорят за один узел,
+        # результат на экране — рывки. Узел, чьим рендером владеет
+        # TickInterpolator, ОБЯЗАН быть вне движковой интерполяции.
+        if player is Node3D:
+            (player as Node3D).physics_interpolation_mode = \
+                    Node.PHYSICS_INTERPOLATION_MODE_OFF
 
 
 ## PRP Шаг 5.2: смена скина — подмена ОДНОГО узла под GraphicsWrapper,
