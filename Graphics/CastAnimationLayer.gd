@@ -10,6 +10,9 @@ extends Node
 ## Фасад локализует будущую замену в одном файле.
 
 const USE_UAL_CASTS := true
+## Merged-библиотека: оригинальные Mixamo-треки + ретаргетнутые на UE-риг
+## (knight_male и др. скины пака). Если её нет — падаем на исходную UAL.
+const UAL_CASTS_LIB_DUAL := "res://Graphics/AnimationsLocal/casts_dual.res"
 const UAL_CASTS_LIB := "res://Graphics/Animations/ual_casts_test.res"
 ## Каст-имена игры, которых нет в UAL, → ближайший UAL-клип.
 const UAL_CAST_ALIASES := {
@@ -47,8 +50,11 @@ func setup(anim_player: AnimationPlayer, finished_cb: Callable) -> void:
 	anim_player.get_parent().add_child(cast_player)
 	cast_player.root_node = anim_player.root_node
 	cast_player.animation_finished.connect(_on_finished)
-	if USE_UAL_CASTS and ResourceLoader.exists(UAL_CASTS_LIB):
-		var ual = load(UAL_CASTS_LIB)
+	var lib_path := UAL_CASTS_LIB_DUAL
+	if not ResourceLoader.exists(lib_path):
+		lib_path = UAL_CASTS_LIB
+	if USE_UAL_CASTS and ResourceLoader.exists(lib_path):
+		var ual = load(lib_path)
 		if ual is AnimationLibrary:
 			var clib := AnimationLibrary.new()
 			for anim_name in ual.get_animation_list():
@@ -62,9 +68,9 @@ func setup(anim_player: AnimationPlayer, finished_cb: Callable) -> void:
 					clib.add_animation(alias_ub, clib.get_animation(target))
 			cast_player.add_animation_library("", clib)
 		else:
-			print("CastAnimationLayer: ", UAL_CASTS_LIB, " не AnimationLibrary")
+			print("CastAnimationLayer: ", lib_path, " не AnimationLibrary")
 	else:
-		print("CastAnimationLayer: UB-библиотека не найдена: ", UAL_CASTS_LIB)
+		print("CastAnimationLayer: UB-библиотека не найдена: ", lib_path)
 
 func has_cast_anim(anim_name: String) -> bool:
 	return cast_player != null and anim_name != "" \

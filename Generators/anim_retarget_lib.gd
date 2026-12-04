@@ -47,7 +47,7 @@ static func normalize_bone(name: String) -> String:
 ## Возвращает новый Animation с путями "Skeleton3D:<кость скина>" или null,
 ## если сматчилось < MIN_MATCHED костей (fail loud — вызывающий обязан упасть).
 static func retarget(src: Animation, fbx_skel: Skeleton3D, skin_skel: Skeleton3D,
-		tag: String = "RETARGET") -> Animation:
+		tag: String = "RETARGET", name_map: Dictionary = {}) -> Animation:
 	if src == null or fbx_skel == null or skin_skel == null:
 		print("%s FAIL: нет клипа или скелета (src=%s fbx=%s skin=%s)" % [
 			tag, src != null, fbx_skel != null, skin_skel != null])
@@ -59,11 +59,16 @@ static func retarget(src: Animation, fbx_skel: Skeleton3D, skin_skel: Skeleton3D
 	var fbx_by_norm := {}
 	for fi in n_fbx:
 		fbx_by_norm[normalize_bone(String(fbx_skel.get_bone_name(fi)))] = fi
+	# Обратная карта name_map (имя кости скина → нормализованное имя FBX-кости).
+	# Пустая name_map → поведение прежнее (имена совпадают).
+	var reverse_map := {}
+	for k in name_map:
+		reverse_map[String(name_map[k])] = String(k)
 	var pairs: Array = []       # [{s, f, n, real}]  n — нормаль, real — имя скина
 	var unmatched := 0
 	for si in n_skin:
 		var real := String(skin_skel.get_bone_name(si))
-		var n := normalize_bone(real)
+		var n: String = reverse_map.get(real, normalize_bone(real))
 		if fbx_by_norm.has(n):
 			pairs.append({"s": si, "f": fbx_by_norm[n], "n": n, "real": real})
 		else:
@@ -126,7 +131,11 @@ static func retarget(src: Animation, fbx_skel: Skeleton3D, skin_skel: Skeleton3D
 	# а не как от корня, иначе кость «оторвётся» от иерархии).
 	for p in s_order:
 		var pi := skin_skel.get_bone_parent(int(p["s"]))
-		p["pn"] = normalize_bone(String(skin_skel.get_bone_name(pi))) if pi >= 0 else ""
+		if pi >= 0:
+			var pname := String(skin_skel.get_bone_name(pi))
+			p["pn"] = reverse_map.get(pname, normalize_bone(pname))
+		else:
+			p["pn"] = ""
 		p["pg"] = (skin_skel.get_bone_global_rest(pi).basis.get_rotation_quaternion()
 				if pi >= 0 else Quaternion.IDENTITY)
 

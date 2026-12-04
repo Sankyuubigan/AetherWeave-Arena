@@ -29,6 +29,8 @@ extends Node
 ## build_heart_cast.gd → build_cast_ub.gd).
 const USE_UAL_CASTS := true
 const UAL_CASTS_LIB := "res://Graphics/Animations/ual_casts_test.res"
+## Хирургия клипов (cut_from/cut_range/stretched) — вынесена в отдельный модуль.
+const CLIP_SURGERY := preload("res://Graphics/AnimClipSurgery.gd")
 ## Каст-имена игры, которых нет в UAL, → ближайший UAL-клип.
 const UAL_CAST_ALIASES := {
     "Cast_Shoot_L": "Pistol_Shoot",
@@ -113,6 +115,15 @@ func _ready():
         print("PlayerAnimationComponent: No AnimationPlayer found")
         return
 
+    # Dual-библиотека (Mixamo-треки + UE-треки в одном клипе): новые скины пака
+    # (UE-риг) анимируются теми же клипами. Fallback — библиотека из player.tscn.
+    var dual_path := "res://Graphics/AnimationsLocal/locomotion_dual.res"
+    if ResourceLoader.exists(dual_path):
+        var dual = load(dual_path)
+        if dual is AnimationLibrary:
+            anim_player.remove_animation_library("")
+            anim_player.add_animation_library("", dual)
+
     var lib = anim_player.get_animation_library("")
     if lib:
         # Нормализация позиционных треков локомоции (анти-дрифт x/z).
@@ -128,16 +139,16 @@ func _ready():
         # Производные клипы (см. шапку)
         if lib.has_animation("Jump"):
             lib.add_animation("Jump_Launch",
-                    _cut_range(lib.get_animation("Jump"), JUMP_CUT_TIME, JUMP_APEX_TIME))
+                    CLIP_SURGERY.cut_range(lib.get_animation("Jump"), JUMP_CUT_TIME, JUMP_APEX_TIME))
         if lib.has_animation("Landing"):
             lib.add_animation("Landing_Cut",
-                    _cut_from(lib.get_animation("Landing"), LANDING_CUT_TIME))
+                    CLIP_SURGERY.cut_from(lib.get_animation("Landing"), LANDING_CUT_TIME))
         if lib.has_animation("FrontFlip"):
             var flip: Animation = lib.get_animation("FrontFlip")
             var parent = get_parent()
             var air_time: float = 2.0 * parent.jump_velocity / parent.GRAVITY
             var spd: float = clampf(flip.length / maxf(air_time, 0.1), 1.0, 3.0)
-            lib.add_animation("FrontFlip_Fast", _stretched(flip, flip.length / spd))
+            lib.add_animation("FrontFlip_Fast", CLIP_SURGERY.stretched(flip, flip.length / spd))
     # AnimationTree: стейт-машина локомоции. Сиблинг ПОСЛЕ AnimationPlayer,
     # ДО CastPlayer (порядок записи поз за кадр: loco → cast).
     tree = AnimationTree.new()
@@ -452,61 +463,3 @@ func _update_proc_deltas(delta: float, parent: Node, speed: float, was_state: St
     recoil_amount = maxf(0.0, recoil_amount + _recoil_vel * delta)
     # Темп Run: постоянная скорость (stretch_time_scale ломал луп — заморозка
     # на 1с; AnimationNodeTimeScale пуст в 4.8-beta3). Скейл отложен.
-
-## ── Производные клипы ────────────────────────────────────────────────────
-
-## Копия клипа без отрезка [0, off): ключи ДО off удаляются, ОСТАЛЬНЫЕ
-## сдвигаются назад на off. НЕ сдвигать ключи на месте: track_set_key_time
-## пересортировывает трек, и цикл по индексам сбивается — ключи сдвигаются
-## дважды/теряются (Jump_Launch схлопывался в 6 ключей с временами
-## 0.32–0.41 и обрывом позы вниз = «не прыгает, сразу падает», 18.11.26;
-## зонд probe_cut_range.gd: старый алгоритм 6 ключей, безопасный 26).
-## Безопасно: собрать (время, значение, transition) ДО правок, очистить
-## трек, вставить заново по возрастанию. Квирик 4.8: track_clear нет.
-func _cut_from(src: Animation, off: float) -> Animation:
-    var a: Animation = src.duplicate(true)
-    for i in a.get_track_count():
-        var times: Array = []
-        var payloads: Array = []
-        for k in a.track_get_key_count(i):
-            var t: float = a.track_get_key_time(i, k)
-            if t < off:
-                continue
-            times.append(t - off)
-            payloads.append([a.track_get_key_value(i, k), a.track_get_key_transition(i, k)])
-        for k in range(a.track_get_key_count(i) - 1, -1, -1):
-            a.track_remove_key(i, k)
-        for j in times.size():
-            a.track_insert_key(i, times[j], payloads[j][0], payloads[j][1])
-    a.length = maxf(a.length - off, 0.01)
-    return a
-
-## Копия клипа в диапазоне [start..end): голова срезается как в _cut_from,
-## хвост — ключи позже длины сегмента удаляются. Границы — по дампам ключей
-## (Hips Y): Jump 0.75 = пик дуги, Landing 0.47 = низ приседа-удара.
-func _cut_range(src: Animation, start: float, end: float) -> Animation:
-    var a := _cut_from(src, start)
-    var seg := minf(end, src.length) - start
-    for i in a.get_track_count():
-        for k in range(a.track_get_key_count(i) - 1, -1, -1):
-            if a.track_get_key_time(i, k) > seg:
-                a.track_remove_key(i, k)
-    a.length = maxf(seg, 0.01)
-    return a
-
-## Копия клипа, растянутая/сжатая до target_len (бывший custom_speed сальто)
-func _stretched(src: Animation, target_len: float) -> Animation:
-    var a: Animation = src.duplicate(true)
-    var k: float = target_len / a.length
-    for i in a.get_track_count():
-        var times: Array = []
-        var vals: Array = []
-        for j in a.track_get_key_count(i):
-            times.append(a.track_get_key_time(i, j) * k)
-            vals.append(a.track_get_key_value(i, j))
-        for j in range(a.track_get_key_count(i) - 1, -1, -1):
-            a.track_remove_key(i, j)
-        for j in times.size():
-            a.track_insert_key(i, times[j], vals[j])
-    a.length = target_len
-    return a
