@@ -30,8 +30,20 @@ const TRAIL_WIDTH := 0.45
 ## острия там физически скрыта. С середины след виден уже в низкой фазе замаха.
 const TRAIL_ATTACH_Y := 0.6
 
+## ХВАТ (баг 04.12.26: клинок рос из ладони вниз — «прямо из руки»). Кость кисти
+## Mixamo: +Y — вдоль пальцев от запястья, +X — линия костяшек (мизинец→
+## указательный), +Z — нормаль кисти. Меч проходит через кулак ВДОЛЬ КОСТЯШЕК,
+## остриё выходит со стороны большого пальца (+X), плоскость клинка ⟂ нормали.
+## Колонки: blade X → −hand Y (широкая ось гарды вдоль пальцев),
+## blade Y → +hand X (ось клинка), blade Z → +hand Z (плоскость клинка).
+const GRIP_BASIS := Basis(Vector3(0, -1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1))
+## Рукоять (y 0.01..0.19) центрируется в кулаке: центр кулака — 0.08 вдоль
+## пальцев и 0.03 по нормали кисти. Origin клинка = пивот роста, поэтому он
+## сдвинут на 0.10 назад по оси клинка (к навершию) — рукоять встаёт в кулак.
+const GRIP_ORIGIN := Vector3(-0.10, 0.08, 0.03)
+
 var _attach: BoneAttachment3D
-var _blade: Node3D          # рукоять+клинок, скейл при материализации (пивот = запястье)
+var _blade: Node3D          # рукоять+клинок, скейл при материализации (пивот = навершие)
 var _light: OmniLight3D
 var _idle_particles: GPUParticles3D
 var _trail: Trail3D         # лента на середине клинка, emission только на взмахе
@@ -49,6 +61,9 @@ func _ready() -> void:
 	_attach.bone_name = "mixamorig_RightHand"
 	skel.add_child(_attach)
 	_blade = _build_blade()
+	# Клинок строится вдоль своего +Y от origin; без этого трансформа он рос
+	# из запястья вдоль пальцев (сквозь ладонь). GRIP_* ставит рукоять в кулак.
+	_blade.transform = Transform3D(GRIP_BASIS, GRIP_ORIGIN)
 	_attach.add_child(_blade)
 	_blade.visible = false
 	_light = OmniLight3D.new()
@@ -90,6 +105,17 @@ func start_swing_trail(duration: float = TRAIL_SECONDS) -> void:
 func is_active() -> bool:
 	return _active
 
+## Пальцы правой кисти в кулак, пока клинок в руке (иначе он «висит» в
+## раскрытой ладони). Левую кисть не трогаем — side_filter="Right".
+func _set_grip(on: bool) -> void:
+	var p := get_parent()
+	if p == null:
+		return
+	var ac := p.get_node_or_null("PlayerAnimationComponent")
+	if ac == null or not ac.has_method("set_hand_pose"):
+		return
+	ac.set_hand_pose("GRIP", 1.0 if on else 0.0, "Right")
+
 func materialize() -> void:
 	if _blade == null:
 		return
@@ -101,11 +127,12 @@ func materialize() -> void:
 	_blade.visible = true
 	_light.visible = true
 	_idle_particles.emitting = true
+	_set_grip(true)
 	if _trail != null:
 		_trail.clear()
 		_trail.emitting = false
 		_trail_left = 0.0
-	# Рост от рукояти 0.1 с (пивот скейла в запястье — origin _blade).
+	# Рост от рукояти 0.1 с (пивот скейла — origin _blade, навершие в кулаке).
 	_blade.scale = Vector3(0.06, 0.05, 0.06)
 	var tw := create_tween()
 	tw.tween_property(_blade, "scale", Vector3.ONE, 0.1) \
@@ -119,6 +146,7 @@ func dissolve() -> void:
 	_burst_sparks()
 	_light.visible = false
 	_idle_particles.emitting = false
+	_set_grip(false)
 	if _trail != null:
 		_trail.emitting = false
 		_trail.clear()
