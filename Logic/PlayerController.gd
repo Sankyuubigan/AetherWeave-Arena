@@ -133,6 +133,15 @@ func _ready():
 
     if graphics_wrapper:
         graphics_wrapper.position.y = -1.0
+        # ФИКС t_0055 (дёрготня персонажа в сети): вся графическая ветка -
+        # рендер-слой. Сюда пишутся rotation.y (каст-фейсинг) и stance-боб
+        # модели в КАДРЕ рендера. При project.godot physics_interpolation=true
+        # движок подменяет их записанным ранее физ-снапшотом → ступенчатые
+        # рывки модели при движении (мир гладкий: его никто не переписывает).
+        # Тело (родитель) сглаживается движком отдельно — ветка наследует его
+        # уже интерполированный трансформ.
+        graphics_wrapper.physics_interpolation_mode = \
+                Node.PHYSICS_INTERPOLATION_MODE_OFF
         # СТАРТОВАЯ ОРИЕНТАЦИЯ (баг 26.11.26 «разворот в камеру» — корень).
         # Модель Mixamo при yaw=0 смотрит в +Z, а камера стоит СЗАДИ на +Z и
         # смотрит в −Z → игра начиналась с персом ЛИЦОМ В КАМЕРУ (рендер
@@ -570,16 +579,22 @@ func _rollback_tick(delta: float, _tick: int, is_fresh: bool) -> void:
     if warp != Vector3.INF:
         global_position = warp
         velocity = Vector3.ZERO
+        # ФИКС t_0055: телепорт без сброса истории physics_interpolation даёт
+        # «резинку» — движок интерполирует рендер ОТ СТАРОЙ точки к новой
+        # несколько кадров. Тот же паттерн уже в MovingDummy.
+        reset_physics_interpolation()
     # Полный трансформ портала — применяется в том же тике и детерминирован
     # при ре-симуляции (иначе netfox restore возвращает тело до входа).
     if _warp_transform_by_tick.has(_tick):
         global_transform = _warp_transform_by_tick[_tick]
         velocity = Vector3.ZERO
+        reset_physics_interpolation()
     elif is_fresh and _warp_transform_has:
         global_transform = _warp_transform_pending
         velocity = Vector3.ZERO
         _warp_transform_by_tick[_tick] = _warp_transform_pending
         _warp_transform_has = false
+        reset_physics_interpolation()
     # ФИКС 2.2 (06-ответ): тик netfox (30 Гц) ≠ физ-тик (60 Гц). Масштаб
     # скорости применяется ВНУТРИ _simulate вокруг move_and_slide — на входе
     # тика он стёрся бы: на полу _simulate каждый тик ПЕРЕЗАПИСЫВАЕТ
