@@ -255,9 +255,11 @@ func _add_anim_node(sm: AnimationNodeStateMachine, node_name: String, anim: Stri
 
 ## Позы пальцев для нейро/UAL-каста (SkillDB.hand_pose): preset + вес.
 ## weight 0 → возврат к родным пальцам клипа (Mixamo).
-func set_hand_pose(preset: String, w: float) -> void:
+## side: "" — обе кисти, "Left"/"Right" — только одна (хват оружия).
+func set_hand_pose(preset: String, w: float, side: String = "") -> void:
     if _hand_mod:
         _hand_mod.preset = preset
+        _hand_mod.side_filter = side
         _hand_mod.weight = w
 
 ## Прицел позвоночником (спец): точка + окно. Вес вход 0.08/выход 0.20,

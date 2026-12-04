@@ -11,8 +11,10 @@ const HPL = preload("res://Graphics/HandPoseLibrary.gd")
 var anim_comp: Node = null   # PlayerAnimationComponent (вес/preset)
 var weight: float = 0.0      # 0 = не трогать, 1 = пресет
 var preset: String = "RELAXED"
+## "" = обе кисти; "Left"/"Right" = только эта (напр. хват оружия одной рукой).
+var side_filter: String = ""
 
-var _bones: Array = []       # [ [idx, seg, finger], ... ] на 30 фаланг
+var _bones: Array = []       # [ [idx, seg, finger, side], ... ] на 30 фаланг
 
 func _ready() -> void:
 	var skel := get_skeleton()
@@ -23,7 +25,7 @@ func _ready() -> void:
 			for seg in [1, 2, 3]:
 				var idx := skel.find_bone(HPL.bone_name(side, finger, seg))
 				if idx >= 0:
-					_bones.append([idx, seg, finger])
+					_bones.append([idx, seg, finger, side])
 
 func _process_modification_with_delta(_delta: float) -> void:
 	if weight <= 0.001 or _bones.is_empty():
@@ -32,6 +34,8 @@ func _process_modification_with_delta(_delta: float) -> void:
 	if skel == null:
 		return
 	for b in _bones:
+		if side_filter != "" and b[3] != side_filter:
+			continue
 		var idx: int = b[0]
 		var seg: int = b[1]
 		var finger: String = b[2]
