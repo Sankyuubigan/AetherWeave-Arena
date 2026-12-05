@@ -1,8 +1,10 @@
 extends Control
 ## Экран выбора/создания персонажа (MainMenu → CharacterSelect → MainArena).
 ##
-## Слева — список персонажей из `user://characters.json` (CharacterStore),
-## по центру — 3D-превью выбранного скина (SubViewport + камера + свет + Idle).
+## Раскладка: слева карточка (список персонажей из `user://characters.json`
+## либо форма создания), справа — 3D-превью выбранного скина (главный элемент),
+## внизу — полоса галереи скинов (только в режиме создания). Галерея НЕ
+## перекрывает превью: раньше это было модальное окно поверх модели.
 ## Процедурная сборка UI: .tscn руками не правим (правило проекта).
 ## Мышь VISIBLE; при входе в игру — CAPTURED (docs/ui_input_rules.md §1).
 
@@ -10,6 +12,9 @@ const ARENA := "res://Scenes/MainArena.tscn"
 const MAIN_MENU := "res://Scenes/MainMenu.tscn"
 const PREVIEW_SCRIPT := "res://Graphics/CharacterPreview.gd"
 const NET_STATUS_SCRIPT := "res://Graphics/CharacterSelectNet.gd"
+const CREATE_FORM_SCRIPT := "res://Graphics/CharacterCreateForm.gd"
+const GALLERY_SCRIPT := "res://Graphics/SkinGalleryStrip.gd"
+const DELETE_DIALOG_SCRIPT := "res://Graphics/CharacterDeleteDialog.gd"
 
 const COL_OK := Color(0.6, 1, 0.6)
 const COL_ERR := Color(1, 0.4, 0.4)
@@ -22,13 +27,12 @@ var _status: Label
 var _play_btn: Button
 var _delete_btn: Button
 
-var _create_overlay: Control
-var _name_edit: LineEdit
-var _create_error: Label
+var _list_box: VBoxContainer
+var _create_box: VBoxContainer
+var _gallery_strip: PanelContainer
 var _gallery_skin := ""
 
-var _delete_overlay: Control
-var _delete_label: Label
+var _delete_dialog: Control
 
 var _preview: SubViewportContainer
 var _selected_id := ""
@@ -136,10 +140,47 @@ func _build() -> void:
 	add_child(margin)
 
 	var root_box := VBoxContainer.new()
+	root_box.name = "RootBox"
 	root_box.add_theme_constant_override("separation", 12)
 	margin.add_child(root_box)
 
+	root_box.add_child(_build_header())
+
+	var main := HBoxContainer.new()
+	main.name = "Main"
+	main.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	main.add_theme_constant_override("separation", 16)
+	root_box.add_child(main)
+
+	main.add_child(_build_left_panel())
+	main.add_child(_build_right_panel())
+
+	# Галерея скинов — отдельная полоса СНИЗУ, а не модальное окно поверх
+	# превью: раньше панель создания накрывала модель и её не было видно.
+	_gallery_strip = _build_gallery_strip()
+	root_box.add_child(_gallery_strip)
+
+	_status = Label.new()
+	_status.name = "Status"
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.custom_minimum_size = Vector2(0, 32)
+	root_box.add_child(_status)
+
+	_delete_dialog = load(DELETE_DIALOG_SCRIPT).new()
+	_delete_dialog.connect("confirmed", _on_delete_confirm)
+	_delete_dialog.connect("cancelled", _hide_delete)
+	add_child(_delete_dialog)
+
+func _build_preview(parent: Control) -> void:
+	_preview = SubViewportContainer.new()
+	_preview.name = "PreviewContainer"
+	_preview.set_script(load(PREVIEW_SCRIPT))
+	parent.add_child(_preview)
+
+func _build_header() -> HBoxContainer:
 	var header := HBoxContainer.new()
+	header.name = "Header"
+	header.add_theme_constant_override("separation", 12)
 	var title := Label.new()
 	title.text = "ВЫБОР ПЕРСОНАЖА"
 	title.add_theme_font_size_override("font_size", 28)
@@ -150,199 +191,107 @@ func _build() -> void:
 	var back_btn := Button.new()
 	back_btn.name = "BackButton"
 	back_btn.text = "В меню"
+	back_btn.custom_minimum_size = Vector2(120, 36)
 	back_btn.pressed.connect(_on_back_pressed)
 	header.add_child(back_btn)
-	root_box.add_child(header)
+	return header
 
-	var main := HBoxContainer.new()
-	main.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	main.add_theme_constant_override("separation", 16)
-	root_box.add_child(main)
+## Левая колонка — карточка с двумя взаимоисключающими блоками:
+## список персонажей (`_list_box`) и форма создания (`_create_box`).
+func _build_left_panel() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.name = "LeftPanel"
+	panel.custom_minimum_size = Vector2(320, 0)
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 14)
+	margin.add_theme_constant_override("margin_bottom", 14)
+	panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.name = "LeftBox"
+	box.add_theme_constant_override("separation", 8)
+	margin.add_child(box)
 
-	var left := VBoxContainer.new()
-	left.custom_minimum_size = Vector2(340, 0)
-	left.add_theme_constant_override("separation", 8)
-	main.add_child(left)
+	_list_box = _build_list_box()
+	box.add_child(_list_box)
+	_create_box = _build_create_box()
+	_create_box.visible = false
+	box.add_child(_create_box)
+	return panel
+
+func _build_list_box() -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.name = "ListBox"
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 8)
 
 	var list_lbl := Label.new()
 	list_lbl.text = "Персонажи"
-	left.add_child(list_lbl)
+	list_lbl.add_theme_font_size_override("font_size", 18)
+	box.add_child(list_lbl)
 
 	_list = ItemList.new()
 	_list.name = "CharacterList"
 	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_list.item_selected.connect(_on_item_selected)
-	left.add_child(_list)
+	box.add_child(_list)
 
 	_play_btn = Button.new()
 	_play_btn.name = "PlayButton"
 	_play_btn.text = "Играть"
 	_play_btn.custom_minimum_size = Vector2(0, 44)
 	_play_btn.pressed.connect(_on_play_pressed)
-	left.add_child(_play_btn)
+	box.add_child(_play_btn)
 
 	var create_btn := Button.new()
 	create_btn.name = "CreateButton"
 	create_btn.text = "Создать персонажа"
 	create_btn.custom_minimum_size = Vector2(0, 40)
 	create_btn.pressed.connect(_show_create)
-	left.add_child(create_btn)
+	box.add_child(create_btn)
 
 	_delete_btn = Button.new()
 	_delete_btn.name = "DeleteButton"
 	_delete_btn.text = "Удалить"
 	_delete_btn.custom_minimum_size = Vector2(0, 40)
 	_delete_btn.pressed.connect(_show_delete)
-	left.add_child(_delete_btn)
+	box.add_child(_delete_btn)
+	return box
 
+## Форма создания — отдельный компонент (CharacterCreateForm.gd).
+## Раньше была модальным окном поверх превью и закрывала модель.
+func _build_create_box() -> VBoxContainer:
+	var form = load(CREATE_FORM_SCRIPT).new()
+	form.visible = false
+	form.submitted.connect(_on_create_confirm)
+	form.cancelled.connect(_hide_create)
+	return form
+
+## Правая колонка — 3D-превью (главный элемент экрана) + подпись под ним.
+func _build_right_panel() -> VBoxContainer:
 	var right := VBoxContainer.new()
+	right.name = "RightPanel"
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 8)
-	main.add_child(right)
 	_build_preview(right)
 
 	_info = Label.new()
 	_info.name = "Info"
 	_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_info.custom_minimum_size = Vector2(0, 48)
 	right.add_child(_info)
+	return right
 
-	_status = Label.new()
-	_status.name = "Status"
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.custom_minimum_size = Vector2(0, 32)
-	root_box.add_child(_status)
-
-	_create_overlay = _make_overlay(_build_create_panel())
-	_delete_overlay = _make_overlay(_build_delete_panel())
-
-func _build_preview(parent: Control) -> void:
-	_preview = SubViewportContainer.new()
-	_preview.name = "PreviewContainer"
-	_preview.set_script(load(PREVIEW_SCRIPT))
-	parent.add_child(_preview)
-
-func _make_overlay(panel: Control) -> Control:
-	var root := Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.visible = false
-	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.65)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(dim)
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center.add_child(panel)
-	root.add_child(center)
-	add_child(root)
-	return root
-
-func _build_create_panel() -> PanelContainer:
-	var panel := PanelContainer.new()
-	panel.name = "CreatePanel"
-	panel.custom_minimum_size = Vector2(440, 0)
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 16)
-	margin.add_theme_constant_override("margin_right", 16)
-	margin.add_theme_constant_override("margin_top", 14)
-	margin.add_theme_constant_override("margin_bottom", 14)
-	panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	margin.add_child(box)
-
-	var title := Label.new()
-	title.text = "Новый персонаж"
-	title.add_theme_font_size_override("font_size", 22)
-	box.add_child(title)
-
-	var name_lbl := Label.new()
-	name_lbl.text = "Имя"
-	box.add_child(name_lbl)
-	_name_edit = LineEdit.new()
-	_name_edit.name = "NameEdit"
-	_name_edit.placeholder_text = "Например, Аэлита"
-	_name_edit.max_length = 24
-	box.add_child(_name_edit)
-
-	var skin_lbl := Label.new()
-	skin_lbl.text = "Скин (превью справа)"
-	box.add_child(skin_lbl)
-	var gallery := VBoxContainer.new()
-	gallery.name = "SkinGallery"
-	gallery.add_theme_constant_override("separation", 6)
-	box.add_child(gallery)
-	var group := ButtonGroup.new()
-	var first := true
-	for s in _skins():
-		var sid := String(s.get("id", ""))
-		var b := Button.new()
-		b.text = "%s — %s" % [String(s.get("display_name", sid)), String(s.get("description", ""))]
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		b.toggle_mode = true
-		b.button_group = group
-		b.pressed.connect(func(): _on_gallery_skin(sid))
-		gallery.add_child(b)
-		if first:
-			b.button_pressed = true
-			_gallery_skin = sid
-			first = false
-
-	_create_error = Label.new()
-	_create_error.modulate = COL_ERR
-	_create_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_create_error)
-
-	var row := HBoxContainer.new()
-	var ok_btn := Button.new()
-	ok_btn.name = "ConfirmCreate"
-	ok_btn.text = "Создать"
-	ok_btn.custom_minimum_size = Vector2(0, 40)
-	ok_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ok_btn.pressed.connect(_on_create_confirm)
-	row.add_child(ok_btn)
-	var cancel_btn := Button.new()
-	cancel_btn.text = "Отмена"
-	cancel_btn.custom_minimum_size = Vector2(0, 40)
-	cancel_btn.pressed.connect(_hide_create)
-	row.add_child(cancel_btn)
-	box.add_child(row)
-	return panel
-
-func _build_delete_panel() -> PanelContainer:
-	var panel := PanelContainer.new()
-	panel.name = "DeletePanel"
-	panel.custom_minimum_size = Vector2(400, 0)
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 16)
-	margin.add_theme_constant_override("margin_right", 16)
-	margin.add_theme_constant_override("margin_top", 14)
-	margin.add_theme_constant_override("margin_bottom", 14)
-	panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
-	margin.add_child(box)
-
-	_delete_label = Label.new()
-	_delete_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_delete_label)
-
-	var row := HBoxContainer.new()
-	var yes_btn := Button.new()
-	yes_btn.name = "ConfirmDelete"
-	yes_btn.text = "Удалить"
-	yes_btn.custom_minimum_size = Vector2(0, 40)
-	yes_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	yes_btn.pressed.connect(_on_delete_confirm)
-	row.add_child(yes_btn)
-	var no_btn := Button.new()
-	no_btn.text = "Отмена"
-	no_btn.custom_minimum_size = Vector2(0, 40)
-	no_btn.pressed.connect(_hide_delete)
-	row.add_child(no_btn)
-	box.add_child(row)
-	return panel
+## Галерея скинов — отдельный компонент (SkinGalleryStrip.gd): полоса снизу.
+func _build_gallery_strip() -> PanelContainer:
+	var strip = load(GALLERY_SCRIPT).new()
+	strip.setup(_skins())
+	strip.skin_picked.connect(_on_gallery_skin)
+	_gallery_skin = String(strip.get_selected_skin())
+	return strip
 
 ## ── Список персонажей ──────────────────────────────────────────────────────
 
@@ -442,29 +391,60 @@ func _on_back_pressed() -> void:
 		_set_status("Не удалось вернуться в меню: %s" % error_string(err), COL_ERR)
 
 func _show_create() -> void:
-	_create_error.text = ""
-	_name_edit.text = ""
-	_create_overlay.visible = true
-	_name_edit.grab_focus()
+	_create_box.call("reset")
+	_list_box.visible = false
+	_create_box.visible = true
+	_gallery_strip.visible = true
+	# Превью показывает скин, который сейчас выбран в галерее.
+	_gallery_skin = String(_gallery_strip.call("get_selected_skin"))
+	if _gallery_skin != "":
+		_show_skin(_gallery_skin)
+		_set_info_skin(_gallery_skin)
+	_create_box.call("focus_name")
 
 func _hide_create() -> void:
-	_create_overlay.visible = false
+	_create_box.visible = false
+	_gallery_strip.visible = false
+	_list_box.visible = true
+	_restore_selected_preview()
+
+## Вернуть превью и подпись к скину выбранного персонажа (после отмены создания).
+func _restore_selected_preview() -> void:
+	if _selected_id == "":
+		return
+	var c := _character(_selected_id)
+	var sid := String(c.get("skin_id", ""))
+	_show_skin(sid)
+	if _info != null:
+		var disp := String(_skin(sid).get("display_name", sid))
+		_info.text = "%s\nСкин: %s" % [String(c.get("name", "")), disp]
 
 func _on_gallery_skin(skin_id: String) -> void:
 	_gallery_skin = skin_id
 	_show_skin(skin_id)
+	_set_info_skin(skin_id)
+
+## Подпись под превью для скина из галереи (режим создания).
+func _set_info_skin(skin_id: String) -> void:
+	if _info == null:
+		return
+	var s := _skin(skin_id)
+	var disp := String(s.get("display_name", skin_id))
+	var desc := String(s.get("description", ""))
+	_info.text = "%s\n%s" % [disp, desc]
 
 func _on_create_confirm() -> void:
 	var cs := _chars()
 	if cs == null:
-		_create_error.text = "Хранилище персонажей недоступно"
+		_create_box.call("set_error", "Хранилище персонажей недоступно")
 		return
-	var res = cs.call("create_character", _name_edit.text, _gallery_skin)
+	var name_text := String(_create_box.call("get_name_text"))
+	var res = cs.call("create_character", name_text, _gallery_skin)
 	if not (res is Dictionary):
-		_create_error.text = "Внутренняя ошибка хранилища"
+		_create_box.call("set_error", "Внутренняя ошибка хранилища")
 		return
 	if not bool(res.get("ok", false)):
-		_create_error.text = String(res.get("error", "Не удалось создать"))
+		_create_box.call("set_error", String(res.get("error", "Не удалось создать")))
 		return
 	var ch: Dictionary = res.get("character", {})
 	_hide_create()
@@ -475,11 +455,10 @@ func _show_delete() -> void:
 	if _selected_id == "":
 		return
 	var c := _character(_selected_id)
-	_delete_label.text = "Удалить персонажа «%s»? Это необратимо." % String(c.get("name", ""))
-	_delete_overlay.visible = true
+	_delete_dialog.call("ask", String(c.get("name", "")))
 
 func _hide_delete() -> void:
-	_delete_overlay.visible = false
+	_delete_dialog.visible = false
 
 func _on_delete_confirm() -> void:
 	var cs := _chars()
