@@ -62,17 +62,26 @@ func _build(id: String) -> void:
 	# адресуют "Skeleton3D:<кость>", а FBX кладёт между корнем и скелетом
 	# Armature с конверсией Z-up→Y-up — запекаем её трансформ в сам скелет,
 	# иначе ни один трек не резолвится (проверено probe_anim_ue.gd: pose_changes=NO).
+	# Локальные позы мешей тела снимаем ОТНОСИТЕЛЬНО СКЕЛЕТА до _flatten_armature:
+	# после снятия лишнего yaw скелет поворачивается, и меши должны ехать вместе с
+	# костями (сохраняется локальный трансформ), а не оставаться в старом мире —
+	# иначе у головы/глаз/тела появляется ложный локальный Ry(180).
+	var body_local: Array = []
+	for mi in _meshes(body_root):
+		body_local.append([mi, skel.global_transform.affine_inverse() * mi.global_transform])
+
 	_flatten_armature(skel, outfit_root)
 
 	# Материалы outfit-мешей
 	for mi in _meshes(outfit_root):
 		_assign_material(mi, outfit_tex, gender, hair_n)
 
-	# Переносим меши тела (голова/глаза/брови) на скелет outfit с сохранением мировой позы
-	for mi in _meshes(body_root):
-		var gt: Transform3D = mi.global_transform
+	# Переносим меши тела (голова/глаза/брови) на скелет outfit с сохранением
+	# их положения в скелетном пространстве (кость-относительно, не мир-относительно)
+	for entry in body_local:
+		var mi: MeshInstance3D = entry[0]
 		mi.reparent(skel, false)
-		mi.global_transform = gt
+		mi.transform = entry[1]
 		_assign_material(mi, outfit_tex, gender, hair_n)
 
 	# Сокеты
@@ -136,17 +145,43 @@ func _find_skel(n: Node) -> Skeleton3D:
 
 ## Убрать промежуточный Armature: скелет становится прямым ребёнком корня скина,
 ## его трансформ = трансформ Armature (Z-up→Y-up), дети скелета едут вместе с ним.
+##
+## ВАЖНО (t_0057): FBXDocument для UE-пака отдаёт Armature с ЛИШНИМ yaw 180°:
+## Ry(180)·Rx(-90) вместо чистого Rx(-90). Модель в итоге смотрит в -Z, а инвариант
+## docs/cast_pipeline.md §7.1 требует "при rotation.y = 0 смотрит в +Z" (носок в
+## UE-скелете = -Y_src; Rx(-90) даёт -Y -> +Z, лишний Ry(180) разворачивает в -Z).
+## Поэтому yaw вокруг мировой Y вычищается: остаётся чистая конверсия осей.
 func _flatten_armature(skel: Skeleton3D, root_node: Node) -> void:
 	var arm := skel.get_parent()
 	if arm == null or arm == root_node:
 		return
 	var arm_xf: Transform3D = (arm as Node3D).transform if arm is Node3D else Transform3D.IDENTITY
 	var skel_xf: Transform3D = skel.transform
+	var combined := arm_xf * skel_xf
+	var fixed := _strip_yaw(combined)
+	if not fixed.is_equal_approx(combined):
+		print("  flatten: снят лишний yaw 180° у Armature (euler %s -> %s)" % [
+			str(combined.basis.get_euler() * 180.0 / PI), str(fixed.basis.get_euler() * 180.0 / PI)])
 	skel.reparent(root_node, false)
-	skel.transform = arm_xf * skel_xf
+	skel.transform = fixed
 	arm.get_parent().remove_child(arm)
 	arm.queue_free()
-	print("  flatten: Armature убран, Skeleton3D -> ", root_node.name)
+	print("  flatten: Armature убран, Skeleton3D -> ", root_node.name,
+		" | skel.transform X=", fixed.basis.x, " Y=", fixed.basis.y, " Z=", fixed.basis.z)
+
+## Снять поворот вокруг мировой Y (yaw) с basis трансформа, сохранив наклон осей.
+## Знак yaw определяется по вертикали источника (UE: up = +Z_src): api вернёт
+## поворот, при котором -Y_src (носок) смотрит в +Z мира, как требует SSOT §7.1.
+static func _strip_yaw(t: Transform3D) -> Transform3D:
+	var b := t.basis.orthonormalized()
+	var nose := -b.y          # -Y_src в мировых координатах (носок/грудь вперёд)
+	var yaw := atan2(nose.x, nose.z)
+	if absf(yaw) < deg_to_rad(0.5):
+		return t
+	var fix := Basis(Vector3.UP, -yaw)
+	var out := t
+	out.basis = fix * t.basis   # левое умножение поворотом сохраняет масштаб
+	return out
 
 func _meshes(n: Node) -> Array:
 	return n.find_children("*", "MeshInstance3D", true, false)

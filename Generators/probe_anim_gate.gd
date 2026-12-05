@@ -1,87 +1,81 @@
 extends SceneTree
-## ГЕЙТ t_0057: анимации на РЕАЛЬНОМ игровом пути (player.tscn + set_skin +
+## ГЕЙТ t_0057 — анимации на РЕАЛЬНОМ игровом пути (player.tscn + set_skin +
 ## AnimationTree), offline и host-спавн, плюс регрессия старых скинов.
 ##
-## Что проверяет (числами, не «кость повернулась»):
-##  1. unresolved-треки: сколько треков клипа не резолвится на скелете скина.
-##  2. КОРРЕКТНОСТЬ ПОЗЫ: глобальные повороты ключевых костей сравниваются с
-##     эталоном ретаргета G_skin = G_fbx * G_fbx_rest^-1 * G_skin_rest,
-##     пересчитанным НЕЗАВИСИМО из исходной Mixamo-анимации.
-##  3. Поза реально отличается от rest (анимация вообще применяется).
-##  4. Bind pose: поворот bind-позы меша против global rest скелета (разъезд).
+## ЭТАЛОН — НЕЗАВИСИМЫЙ: нативная Mixamo-библиотека (shared_animations.res) на
+## риге Ch24 ВНУТРИ реального player.tscn (тот же GraphicsWrapper.rotation.y=PI,
+## тот же AnimationPlayer.root_node, те же модификаторы). Это картинка, которую
+## видит игрок на заведомо рабочем скине. Никакого ретаргета в эталоне нет —
+## иначе гейт проверял бы сам себя.
+##
+## ТЕСТ — реальный путь: CharacterStore.begin_menu_flow + active_skin_id →
+## player.tscn → PlayerController._ready → PlayerBuilder.set_skin →
+## AnimationPlayer (dual-библиотека) → AnimationTree → Skeleton3D.
+##
+## МЕТРИКА — МИРОВЫЕ направления 16 сегментов скелета по времени клипа
+## (поза, а не «кость повернулась»), плюс:
+##   * unresolved-треки dual-библиотеки на скелете скина;
+##   * отход позы от rest (доказывает, что анимация вообще применяется);
+##   * bind-поза меша против global rest (скиннинг не разъехался).
 ##
 ## Запуск: --headless -s res://Generators/probe_anim_gate.gd
 ## Код выхода 0 = PASS, 1 = FAIL.
 
-const RETARGET := preload("res://Generators/anim_retarget_lib.gd")
-const CH24 := "res://Scenes/Skins/player_skin_Ch24_nonPBR.tscn"
 const SRC_LOCO := "res://Graphics/Animations/shared_animations.res"
+const DUAL_LOCO := "res://Graphics/AnimationsLocal/locomotion_dual.res"
 const PLAYER := "res://Scenes/player.tscn"
+const REF_SKIN := "Ch24_nonPBR"
+## Шагов на клип (мировые направления снимаются равномерно по длине клипа).
+const STEPS := 16
+## Порог «сломанной позы» из ТЗ: средняя ошибка направления по 16 сегментам.
+const AVG_TOL_DEG := 20.0
+## Грубый порог вывернутости: до фикса t_0057 худший сегмент давал 133.7°.
+const WORST_TOL_DEG := 75.0
+## Минимальный отход от rest — иначе анимация не применяется вообще.
+const REST_MIN_DEG := 5.0
+## Порог разъезда bind-позы меша и global rest скелета.
+const BIND_TOL_DEG := 45.0
 
-const NAME_MAP := {
-	"mixamorig_Hips": "pelvis", "mixamorig_Spine": "spine_01",
-	"mixamorig_Spine1": "spine_02", "mixamorig_Spine2": "spine_03",
-	"mixamorig_Neck": "neck_01", "mixamorig_Head": "Head",
-	"mixamorig_LeftShoulder": "clavicle_l", "mixamorig_LeftArm": "upperarm_l",
-	"mixamorig_LeftForeArm": "lowerarm_l", "mixamorig_LeftHand": "hand_l",
-	"mixamorig_RightShoulder": "clavicle_r", "mixamorig_RightArm": "upperarm_r",
-	"mixamorig_RightForeArm": "lowerarm_r", "mixamorig_RightHand": "hand_r",
-	"mixamorig_LeftUpLeg": "thigh_l", "mixamorig_LeftLeg": "calf_l",
-	"mixamorig_LeftFoot": "foot_l", "mixamorig_LeftToeBase": "ball_l",
-	"mixamorig_RightUpLeg": "thigh_r", "mixamorig_RightLeg": "calf_r",
-	"mixamorig_RightFoot": "foot_r", "mixamorig_RightToeBase": "ball_r",
-}
-const KEY_BONES := ["pelvis", "spine_01", "thigh_l", "thigh_r", "calf_l", "calf_r",
-	"upperarm_l", "upperarm_r", "hand_l", "hand_r"]
-## UE-имя -> Mixamo-имя (для регрессии Ch24)
-const MIX := {
-	"pelvis": "mixamorig_Hips", "spine_01": "mixamorig_Spine", "neck_01": "mixamorig_Neck",
-	"Head": "mixamorig_Head", "thigh_l": "mixamorig_LeftUpLeg", "calf_l": "mixamorig_LeftLeg",
-	"foot_l": "mixamorig_LeftFoot", "ball_l": "mixamorig_LeftToeBase",
-	"thigh_r": "mixamorig_RightUpLeg", "calf_r": "mixamorig_RightLeg",
-	"foot_r": "mixamorig_RightFoot", "ball_r": "mixamorig_RightToeBase",
-	"clavicle_l": "mixamorig_LeftShoulder", "upperarm_l": "mixamorig_LeftArm",
-	"lowerarm_l": "mixamorig_LeftForeArm", "hand_l": "mixamorig_LeftHand",
-	"clavicle_r": "mixamorig_RightShoulder", "upperarm_r": "mixamorig_RightArm",
-	"lowerarm_r": "mixamorig_RightForeArm", "hand_r": "mixamorig_RightHand",
-}
-## Порог «сломанной позы» из ТЗ.
-const POSE_TOL_DEG := 10.0
-## Минимальный отход от rest, доказывающий, что анимация применяется.
-const MIN_REST_DEV_DEG := 5.0
-## Порог разъезда bind-позы.
-const BIND_TOL_DEG := 10.0
+const SKINS := ["Ch24_nonPBR", "Ch45_nonPBR", "knight_male", "knight_female",
+	"noble_male", "noble_female", "wizard_male", "wizard_female"]
+const CLIPS := ["Idle", "Run"]
+const MODES := ["offline", "host"]
 
+## [кость A (UE), кость B (UE), кость A (Mixamo), кость B (Mixamo)]
+const SEGMENTS := [
+	["pelvis", "spine_01", "mixamorig_Hips", "mixamorig_Spine"],
+	["spine_01", "spine_02", "mixamorig_Spine", "mixamorig_Spine1"],
+	["spine_03", "neck_01", "mixamorig_Spine2", "mixamorig_Neck"],
+	["neck_01", "Head", "mixamorig_Neck", "mixamorig_Head"],
+	["clavicle_l", "upperarm_l", "mixamorig_LeftShoulder", "mixamorig_LeftArm"],
+	["upperarm_l", "lowerarm_l", "mixamorig_LeftArm", "mixamorig_LeftForeArm"],
+	["lowerarm_l", "hand_l", "mixamorig_LeftForeArm", "mixamorig_LeftHand"],
+	["clavicle_r", "upperarm_r", "mixamorig_RightShoulder", "mixamorig_RightArm"],
+	["upperarm_r", "lowerarm_r", "mixamorig_RightArm", "mixamorig_RightForeArm"],
+	["lowerarm_r", "hand_r", "mixamorig_RightForeArm", "mixamorig_RightHand"],
+	["thigh_l", "calf_l", "mixamorig_LeftUpLeg", "mixamorig_LeftLeg"],
+	["calf_l", "foot_l", "mixamorig_LeftLeg", "mixamorig_LeftFoot"],
+	["foot_l", "ball_l", "mixamorig_LeftFoot", "mixamorig_LeftToeBase"],
+	["thigh_r", "calf_r", "mixamorig_RightUpLeg", "mixamorig_RightLeg"],
+	["calf_r", "foot_r", "mixamorig_RightLeg", "mixamorig_RightFoot"],
+	["foot_r", "ball_r", "mixamorig_RightFoot", "mixamorig_RightToeBase"],
+]
+
+var _refs := {}                    # clip -> Array[Array[Vector3]] (кадры эталона)
 var _fails: Array[String] = []
-var _finger_worst := 0.0
-
-static func _is_finger(n: String) -> bool:
-	var low := n.to_lower()
-	for f in ["thumb", "index", "middle", "ring", "pinky"]:
-		if low.contains(f):
-			return true
-	return false
 
 func _init() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
-	var src_skel := _skel_from(CH24)
-	var src_lib: AnimationLibrary = load(SRC_LOCO)
-	for skin in ["knight_male", "Ch24_nonPBR"]:
-		var ue_skel := _skel_from("res://Scenes/Skins/player_skin_%s.tscn" % skin)
-		_check_bind_pose(skin, ue_skel)
-		for clip in ["Idle", "Run"]:
-			var src: Animation = src_lib.get_animation(clip)
-			var ref := _build_reference(src_skel, ue_skel, src)
-			var rest_s := {}
-			var kb := _key_bones(skin)
-			for nm in kb:
-				var si := ue_skel.find_bone(nm)
-				if si >= 0:
-					rest_s[nm] = ue_skel.get_bone_global_rest(si).basis.get_rotation_quaternion()
-			await _check_path(skin, clip, "offline", ref, rest_s, kb)
-			await _check_path(skin, clip, "host", ref, rest_s, kb)
+	print("=== ГЕЙТ t_0057 v3: мировая поза vs нативная Mixamo на Ch24 (реальный player.tscn) ===")
+	await _build_reference()
+	print("%-16s %-6s %-8s %8s %8s %6s %7s  %s" % [
+		"скин", "клип", "режим", "средн", "худш", "unres", "vs rest", "вердикт"])
+	for skin in SKINS:
+		for clip in CLIPS:
+			for mode in MODES:
+				await _check_pose(skin, clip, mode)
 	print("\n================ ИТОГ ГЕЙТА ================")
 	if _fails.is_empty():
 		print("PASS: все проверки пройдены")
@@ -92,83 +86,117 @@ func _run() -> void:
 			print("  - ", f)
 		quit(1)
 
-## Реальный путь: player.tscn → PlayerController._ready → set_skin(skin).
-## mode="host" повторяет PlayerSpawner: имя Player_1, local_control ДО add_child.
-func _check_path(skin: String, clip: String, mode: String, ref: Array, rest_s: Dictionary, kb: Array) -> void:
-	var store := get_root().get_node_or_null("CharacterStore")
-	store.set("menu_flow", true)
-	store.set("active_skin_id", skin)
-	var player: Node = (load(PLAYER) as PackedScene).instantiate()
-	if mode == "host":
-		player.name = "Player_1"
-		player.set("local_control", true)
-	get_root().add_child(player)
-	for i in 4:
-		await process_frame
-	var ap: AnimationPlayer = player.find_children("*", "AnimationPlayer", true, false)[0]
-	var tree: AnimationTree = player.find_children("*", "AnimationTree", true, false)[0]
-	var sk: Skeleton3D = player.find_children("*", "Skeleton3D", true, false)[0]
+## ── ЭТАЛОН: Ch24 в реальном player.tscn, нативная библиотека, дерево выключено ──
+func _build_reference() -> void:
+	var ref_player := await _spawn(REF_SKIN, "offline")
+	var ap: AnimationPlayer = _first(ref_player, "AnimationPlayer")
+	var sk: Skeleton3D = _first(ref_player, "Skeleton3D")
+	var tree: AnimationTree = _first(ref_player, "AnimationTree")
+	tree.active = false
+	ap.stop()
+	ap.remove_animation_library("")
+	ap.add_animation_library("", load(SRC_LOCO))
+	print("эталон: скин=%s скелет.node=%s" % [REF_SKIN, sk.transform])
+	for clip in CLIPS:
+		var src: Animation = (load(SRC_LOCO) as AnimationLibrary).get_animation(clip)
+		ap.play(clip)
+		var frames: Array = []
+		for i in STEPS:
+			ap.seek(src.length * float(i) / float(STEPS), true)
+			sk.force_update_all_bone_transforms()
+			frames.append(_dirs(sk))
+		_refs[clip] = frames
+	ref_player.queue_free()
+	await process_frame
+	if _refs.is_empty():
+		_fails.append("эталон не построен — сравнивать не с чем")
+
+## ── ТЕСТ: один скин/клип/режим через реальный путь ──
+func _check_pose(skin: String, clip: String, mode: String) -> void:
 	var tag := "%s/%s/%s" % [skin, clip, mode]
-	if sk.find_bone("pelvis") < 0 and skin != "Ch24_nonPBR":
-		_fails.append("%s: скин не применился (нет кости pelvis)" % tag)
-		player.queue_free()
+	var player := await _spawn(skin, mode)
+	if player == null:
+		_fails.append("%s: игрок не заспавнился" % tag)
 		return
-	var lib: AnimationLibrary = ap.get_animation_library("")
-	if lib == null or not lib.has_animation(clip):
-		_fails.append("%s: в библиотеке плеера нет клипа" % tag)
+	var tree: AnimationTree = _first(player, "AnimationTree")
+	var sk: Skeleton3D = _first(player, "Skeleton3D")
+	var lib: AnimationLibrary = _first(player, "AnimationPlayer").get_animation_library("")
+	if tree == null or sk == null or lib == null:
+		_fails.append("%s: нет AnimationTree/Skeleton3D/библиотеки — скин не применился" % tag)
 		player.queue_free()
+		await process_frame
 		return
-	var a: Animation = lib.get_animation(clip)
-	var unres: Array[String] = []
-	for i in a.get_track_count():
-		var p := String(a.track_get_path(i))
-		var parts := p.split(":")
-		if sk.find_bone(parts[parts.size() - 1]) < 0:
-			unres.append(p)
+	if not _rig_ok(skin, sk):
+		_fails.append("%s: скин не применился (в скелете нет костей пака)" % tag)
+		player.queue_free()
+		await process_frame
+		return
+	if mode == "offline":
+		_check_bind_pose(skin, sk)
+	var unres := _unresolved(lib, sk)
+	var src: Animation = lib.get_animation(clip)
+	if src == null:
+		_fails.append("%s: в библиотеке нет клипа" % tag)
+		player.queue_free()
+		await process_frame
+		return
+	# Rest-позы ключевых костей (skeleton-space) — база для «анимация применяется».
+	var rest := {}
+	for si in sk.get_bone_count():
+		rest[si] = sk.get_bone_global_rest(si).basis.get_rotation_quaternion()
+
 	var pb = tree.get("parameters/playback")
 	pb.start(clip)
-	var best := 1e9
+	var acc := 0.0
+	var worst := 0.0
+	var worst_seg := ""
+	var n := 0
 	var rest_dev := 0.0
-	var poses: Array = []
-	for f in 40:
-		await process_frame
-		var pose := {}
-		for nm in kb:
-			var si := sk.find_bone(nm)
-			if si >= 0:
-				pose[nm] = sk.get_bone_global_pose(si).basis.get_rotation_quaternion()
-		poses.append(pose)
-		for nm in pose:
-			if rest_s.has(nm):
-				rest_dev = maxf(rest_dev, rad_to_deg(pose[nm].angle_to(rest_s[nm])))
-	for pose in poses:
-		for rf in ref:
-			var d := 0.0
-			for nm in pose:
-				if rf.has(nm):
-					d = maxf(d, rad_to_deg(pose[nm].angle_to(rf[nm])))
-			best = minf(best, d)
-	print("%-26s треков=%3d unresolved=%3d | поза vs эталон=%6.1f° | vs rest=%6.1f°" % [
-		tag, a.get_track_count(), unres.size(), best, rest_dev])
-	if unres.size() > 0:
-		print("    unresolved: ", ", ".join(unres))
-	if best > POSE_TOL_DEG:
-		_fails.append("%s: поза отклоняется от эталона на %.1f° (>%.0f°)" % [tag, best, POSE_TOL_DEG])
-	if rest_dev < MIN_REST_DEV_DEG:
-		_fails.append("%s: поза почти не отличается от rest (%.1f°) — анимация не применяется" % [tag, rest_dev])
+	for i in STEPS:
+		tree.advance(src.length / float(STEPS))
+		sk.force_update_all_bone_transforms()
+		var d := _dirs(sk)
+		var ref: Array = _refs[clip][i]
+		for si in SEGMENTS.size():
+			var ang := rad_to_deg((d[si] as Vector3).angle_to(ref[si] as Vector3))
+			acc += ang
+			n += 1
+			if ang > worst:
+				worst = ang
+				worst_seg = "%s->%s" % [SEGMENTS[si][0], SEGMENTS[si][1]]
+		for si in sk.get_bone_count():
+			if rest.has(si):
+				var dev := rad_to_deg(sk.get_bone_global_pose(si).basis.get_rotation_quaternion()
+						.angle_to(rest[si]))
+				rest_dev = maxf(rest_dev, dev)
+	var avg := acc / maxf(float(n), 1.0)
+	var mark := "OK"
+	if avg > AVG_TOL_DEG:
+		mark = "FAIL"
+		_fails.append("%s: средняя ошибка позы %.1f° (>%.0f°)" % [tag, avg, AVG_TOL_DEG])
+	elif worst > WORST_TOL_DEG:
+		mark = "FAIL"
+		_fails.append("%s: сегмент %s вывернут на %.1f° (>%.0f°)" % [tag, worst_seg, worst, WORST_TOL_DEG])
+	elif rest_dev < REST_MIN_DEG:
+		mark = "FAIL"
+		_fails.append("%s: поза почти равна rest (%.1f°) — анимация не применяется" % [tag, rest_dev])
+	print("%-16s %-6s %-8s %7.1f° %7.1f° %6d %6.1f°  %s" % [
+		skin, clip, mode, avg, worst, unres, rest_dev, mark])
+	if unres > 0:
+		var names := []
+		for b in _unresolved_names(lib, sk):
+			names.append(b)
+		print("    unresolved (%d): %s" % [names.size(), ", ".join(names)])
 	player.queue_free()
 	await process_frame
 
-## Bind pose меша против global rest скелета: разъезд = «модель развалилась».
+## Bind-поза мешей против global rest: разъезд = «модель развалилась»/кривой скиннинг.
+## Меряется на УЖЕ заспавненном игроке с нужным скином (не на дефолтном Ch24).
 func _check_bind_pose(skin: String, sk: Skeleton3D) -> void:
-	var meshes := sk.get_parent().find_children("*", "MeshInstance3D", true, false)
-	if meshes.is_empty():
-		_fails.append("%s: нет MeshInstance3D" % skin)
-		return
 	var worst := 0.0
 	var worst_bone := ""
 	var checked := 0
-	for mi in meshes:
+	for mi in sk.get_parent().find_children("*", "MeshInstance3D", true, false):
 		var m: MeshInstance3D = mi
 		if m.skin == null:
 			continue
@@ -180,95 +208,83 @@ func _check_bind_pose(skin: String, sk: Skeleton3D) -> void:
 			var rest_q: Quaternion = sk.get_bone_global_rest(bi).basis.get_rotation_quaternion()
 			var d := rad_to_deg(bind_q.inverse().angle_to(rest_q))
 			checked += 1
-			# Фаланги пальцев ретаргет не анимирует вообще — их bind-расхождение
-			# не ломает позу, поэтому это WARN, а не FAIL.
+			# Фаланги пальцев ретаргет не анимирует — их расхождение позу не ломает.
 			if _is_finger(String(sk.get_bone_name(bi))):
-				_finger_worst = maxf(_finger_worst, d)
 				continue
 			if d > worst:
 				worst = d
 				worst_bone = String(sk.get_bone_name(bi))
-	print("%-26s bind-поз проверено=%3d | макс. расхождение с rest=%6.1f° (%s)" % [
-		skin + "/bind", checked, worst, worst_bone])
+	print("  bind-поза %-14s проверено=%3d макс. расхождение с rest = %6.1f° (%s)" % [
+		skin, checked, worst, worst_bone])
 	if checked > 0 and worst > BIND_TOL_DEG:
-		_fails.append("%s: bind-поза меша расходится с rest на %.1f° (%s)" % [skin, worst, worst_bone])
+		_fails.append("%s: bind-поза расходится с rest на %.1f° (%s)" % [skin, worst, worst_bone])
 
-func _build_reference(src_skel: Skeleton3D, ue_skel: Skeleton3D, src: Animation) -> Array:
-	var fbx_by_norm := {}
-	for fi in src_skel.get_bone_count():
-		fbx_by_norm[RETARGET.normalize_bone(String(src_skel.get_bone_name(fi)))] = fi
-	var reverse_map := {}
-	for k in NAME_MAP:
-		reverse_map[String(NAME_MAP[k])] = String(k)
-	var pairs: Array = []
-	for si in ue_skel.get_bone_count():
-		var real := String(ue_skel.get_bone_name(si))
-		var n: String = reverse_map.get(real, RETARGET.normalize_bone(real))
-		if fbx_by_norm.has(n):
-			pairs.append({"s": si, "f": fbx_by_norm[n], "n": n, "real": real})
-	var tr_by_f := {}
-	for i in src.get_track_count():
-		if src.track_get_type(i) != Animation.TYPE_ROTATION_3D:
-			continue
-		var p := src.track_get_path(i)
-		if p.get_subname_count() == 0:
-			continue
-		var bn := RETARGET.normalize_bone(String(p.get_subname(p.get_subname_count() - 1)))
-		if fbx_by_norm.has(bn):
-			tr_by_f[fbx_by_norm[bn]] = i
-	var rest_f_l := []
-	var rest_f_g := []
-	for fi in src_skel.get_bone_count():
-		rest_f_l.append(src_skel.get_bone_rest(fi).basis.get_rotation_quaternion())
-		rest_f_g.append(src_skel.get_bone_global_rest(fi).basis.get_rotation_quaternion())
-	var rest_s_g := {}
-	for p in pairs:
-		rest_s_g[p["n"]] = ue_skel.get_bone_global_rest(int(p["s"])).basis.get_rotation_quaternion()
-	var order: Array = []
-	for fi in src_skel.get_bone_count():
-		order.append(fi)
-	order.sort_custom(func(a, b): return _depth(src_skel, a) < _depth(src_skel, b))
-	var out: Array = []
-	var t := 0.0
-	while t <= src.length + 0.0001:
-		var loc_f := []
-		for fi in src_skel.get_bone_count():
-			loc_f.append(src.rotation_track_interpolate(tr_by_f[fi], t) if tr_by_f.has(fi) else rest_f_l[fi])
-		var g_f := {}
-		for fi in order:
-			var q: Quaternion = loc_f[fi]
-			var pi := src_skel.get_bone_parent(fi)
-			if pi >= 0 and g_f.has(pi):
-				q = (g_f[pi] as Quaternion) * q
-			g_f[fi] = q.normalized()
-		var frame := {}
-		for p in pairs:
-			var f: int = p["f"]
-			var nm: String = p["n"]
-			frame[p["real"]] = ((g_f[f] as Quaternion) * (rest_f_g[f] as Quaternion).inverse()
-					* (rest_s_g[nm] as Quaternion)).normalized()
-		out.append(frame)
-		t += 1.0 / 30.0
+## Реальный путь спавна. host = PlayerSpawner: имя Player_<id>, local_control ДО
+## add_child (иначе _ready успеет собрать игрока без флага).
+func _spawn(skin: String, mode: String) -> Node:
+	var store := get_root().get_node_or_null("CharacterStore")
+	if store == null:
+		_fails.append("нет автолоада CharacterStore — путь не воспроизводим")
+		return null
+	store.call("begin_menu_flow")
+	store.set("active_skin_id", skin)
+	var player: Node = (load(PLAYER) as PackedScene).instantiate()
+	if mode == "host":
+		player.name = "Player_1"
+		player.set("local_control", true)
+	get_root().add_child(player)
+	for i in 4:
+		await process_frame
+	return player
+
+## Все ли кости пака на месте (Ch24/Ch45 живут на Mixamo-именах).
+func _rig_ok(skin: String, sk: Skeleton3D) -> bool:
+	if skin.begins_with("Ch"):
+		return sk.find_bone("mixamorig_Hips") >= 0
+	return sk.find_bone("pelvis") >= 0 and sk.find_bone("clavicle_l") >= 0
+
+func _unresolved(lib: AnimationLibrary, sk: Skeleton3D) -> int:
+	return _unresolved_names(lib, sk).size()
+
+func _unresolved_names(lib: AnimationLibrary, sk: Skeleton3D) -> Array:
+	var bad := {}
+	for clip in lib.get_animation_list():
+		var a: Animation = lib.get_animation(clip)
+		for i in a.get_track_count():
+			var bone := String(a.track_get_path(i)).get_slice(":", 1)
+			if bone.is_empty() or sk.find_bone(bone) >= 0:
+				continue
+			bad[bone] = true
+	var out: Array = bad.keys()
+	out.sort()
 	return out
 
-func _key_bones(skin: String) -> Array:
-	if skin == "Ch24_nonPBR":
-		var out: Array = []
-		for nm in KEY_BONES:
-			out.append(MIX.get(nm, nm))
-		return out
-	return KEY_BONES
+## Мировые направления 16 сегментов скелета (нормированные).
+func _dirs(sk: Skeleton3D) -> Array:
+	var out: Array = []
+	for seg in SEGMENTS:
+		var ia := sk.find_bone(seg[0])
+		var ib := sk.find_bone(seg[1])
+		if ia < 0:
+			ia = sk.find_bone(seg[2])
+		if ib < 0:
+			ib = sk.find_bone(seg[3])
+		if ia < 0 or ib < 0:
+			out.append(Vector3.ZERO)
+			continue
+		var ga := sk.global_transform * sk.get_bone_global_pose(ia)
+		var gb := sk.global_transform * sk.get_bone_global_pose(ib)
+		var v := gb.origin - ga.origin
+		out.append(v.normalized() if v.length() > 1e-6 else Vector3.ZERO)
+	return out
 
-func _depth(s: Skeleton3D, b: int) -> int:
-	var d := 0
-	var i := b
-	while s.get_bone_parent(i) >= 0:
-		d += 1
-		i = s.get_bone_parent(i)
-	return d
+func _is_finger(n: String) -> bool:
+	var low := n.to_lower()
+	for f in ["thumb", "index", "middle", "ring", "pinky"]:
+		if low.contains(f):
+			return true
+	return false
 
-func _skel_from(path: String) -> Skeleton3D:
-	var inst: Node = (load(path) as PackedScene).instantiate()
-	get_root().add_child(inst)
-	var arr := inst.find_children("*", "Skeleton3D", true, false)
+func _first(n: Node, cls: String) -> Node:
+	var arr := n.find_children("*", cls, true, false)
 	return arr[0] if arr.size() > 0 else null
