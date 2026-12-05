@@ -124,6 +124,8 @@ var _since_landing := 1e9
 
 func _ready():
     process_physics_priority = 100 # перенос портала в тике РАНЬШЕ камеры (спец)
+    _spawn_point = global_position
+    call_deferred("_capture_spawn_point")
     add_to_group("player") # ЛЕГАСИ: старые сцены/пробы ищут только "player"
     add_to_group("players") # мультиплеер: все игроки (TargetSelector)
     camera = $SpringArm3D/Camera3D
@@ -297,16 +299,21 @@ func take_damage(amount: int, attacker: Node = null):
     if player_hp <= 0:
         is_dying = true
         # Рэгдолл-смерть (QUEUE Q26, фидбэк юзера: «перс просто исчезает,
-        # мгновенный респавн на новую локу»): кукла-труп на месте смерти,
-        # респавн через 2.5 с — труп успевает упасть и полежать.
+        # мгновенный респавн на новую локу»): кукла-труп на месте смерти.
+        # Скелетный рэгдолл = РЕАЛЬНЫЙ скин падает физикой → визуал НЕ скрываем.
         var rag = get_node_or_null("Ragdoll")
+        var skeletal := false
         if rag:
-            rag.activate(MAX_HP, Vector3(0, 1, 0))
-        if graphics_wrapper:
+            skeletal = rag.activate(MAX_HP, Vector3(0, 1, 0))
+        if graphics_wrapper and not skeletal:
             graphics_wrapper.hide()
         var col = get_node_or_null("CollisionShape3D")
         if col:
             col.set_deferred("disabled", true)
+        # Тело замирает: иначе оно проваливается сквозь пол (коллизия выкл.)
+        # и тащит за собой скелет трупа.
+        velocity = Vector3.ZERO
+        set_physics_process(false)
         # Смерть — сетевое событие (PRP Фаза 3.3): MatchManager закрывает
         # раунд, когда в чьей-то команде не осталось живых. Сигнал шлёт только
         # сервер; в оффлайне менеджер молчит (состояние не PLAYING).
@@ -319,8 +326,11 @@ func take_damage(amount: int, attacker: Node = null):
         # 29.11.26 «после смерти не респавнится»).
         if not NetRole.is_offline():
             return
-        await get_tree().create_timer(2.5).timeout
-        get_tree().change_scene_to_file("res://Scenes/MainArena.tscn")
+        # Оффлайн: обратный отсчёт 10 с на экране, затем респавн НА МЕСТЕ.
+        # Раньше здесь был change_scene_to_file(MainArena) через 2.5 с — без
+        # таймера на экране и с полной перезагрузкой арены (жалоба юзера
+        # 05.12.26: «не респавнится перс»).
+        _start_respawn_countdown()
 
 ## Каст навыка. Возвращает true, если запрос/исполнение прошли. Сетевая
 ## модель (спец 05-ответ, В5): клиент НЕ предсказывает каст — шлёт
@@ -426,14 +436,34 @@ func respawn() -> void:
     player_hp = MAX_HP
     velocity = Vector3.ZERO
     input_locked = false
+    # t_0078: респавн НА МЕСТЕ (раньше оффлайн-смерть перезагружала арену).
+    global_position = _spawn_point
+    reset_physics_interpolation()
+    var col = get_node_or_null("CollisionShape3D")
+    if col:
+        col.set_deferred("disabled", false)
+    var rag = get_node_or_null("Ragdoll")
+    if rag and rag.has_method("clear"):
+        rag.clear()
+    if graphics_wrapper:
+        graphics_wrapper.show()
+    set_physics_process(true)
+    if _respawn_ui != null and is_instance_valid(_respawn_ui):
+        _respawn_ui.visible = false
+    _respawn_left = 0.0
     update_hud()
 
 func _net_die() -> void:
     is_dying = true
+    # t_0078: скелетный рэгдролл = РЕАЛЬНЫЙ скин падает физикой. Меш скрываем
+    # ТОЛЬКО если скелета нет (тогда падает кукла-капсула). Раньше здесь
+    # graphics_wrapper.hide() стоял безусловно — юзер видел «маленькую болванку»
+    # вместо своего персонажа.
+    var skeletal := false
     var rag = get_node_or_null("Ragdoll")
     if rag and rag.has_method("activate"):
-        rag.activate(MAX_HP, Vector3(0, 1, 0))
-    if graphics_wrapper:
+        skeletal = rag.activate(MAX_HP, Vector3(0, 1, 0))
+    if graphics_wrapper and not skeletal:
         graphics_wrapper.hide()
     var col = get_node_or_null("CollisionShape3D")
     if col:
@@ -492,6 +522,12 @@ func face_aim_target(aim_point: Vector3, duration: float) -> void:
     _cast_facing_timer = maxf(_cast_facing_timer, duration)
 
 func _process(delta: float) -> void:
+    # t_0078: обратный отсчёт до респавна (оффлайн).
+    if is_dying and _respawn_left > 0.0:
+        _respawn_left = maxf(0.0, _respawn_left - delta)
+        _update_respawn_label()
+        if _respawn_left <= 0.0:
+            respawn()
     if graphics_wrapper == null:
         return
     var model = graphics_wrapper.get_node_or_null("PlayerModel")
@@ -887,3 +923,51 @@ func _simulate(delta: float) -> void:
 func _update_camera_pivot() -> void:
     if _cam_rig != null:
         _cam_rig.step()
+
+# --- Респавн оффлайн (t_0078) -------------------------------------------------
+# Жалоба юзера 05.12.26: «при смерти персонажа не респавнится перс». Старый путь
+# делал change_scene_to_file(MainArena) через 2.5 с — без таймера на экране и с
+# полной перезагрузкой арены. Теперь: обратный отсчёт 10 с на экране → респавн
+# НА МЕСТЕ (HP, позиция спавна, коллизия, визуал, скелет).
+
+const RESPAWN_DELAY := 10.0
+
+var _spawn_point := Vector3.ZERO
+var _respawn_left := 0.0
+var _respawn_ui: CanvasLayer = null
+var _respawn_label: Label = null
+
+func _capture_spawn_point() -> void:
+    # Точка спавна снимается ОТЛОЖЕННО: MainArena._ready() переставляет
+    # игрока на маркер спавна уже ПОСЛЕ нашего _ready.
+    _spawn_point = global_position
+
+func _start_respawn_countdown() -> void:
+    _respawn_left = RESPAWN_DELAY
+    _ensure_respawn_ui()
+    _respawn_ui.visible = true
+    _update_respawn_label()
+    set_process(true)
+
+func _ensure_respawn_ui() -> void:
+    if _respawn_ui != null and is_instance_valid(_respawn_ui):
+        return
+    _respawn_ui = CanvasLayer.new()
+    _respawn_ui.name = "RespawnUI"
+    _respawn_ui.layer = 100
+    _respawn_label = Label.new()
+    _respawn_label.name = "RespawnLabel"
+    _respawn_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+    _respawn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    _respawn_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    _respawn_label.add_theme_font_size_override("font_size", 64)
+    _respawn_label.add_theme_color_override("font_color", Color(1.0, 0.25, 0.2))
+    _respawn_label.add_theme_color_override("font_outline_color", Color.BLACK)
+    _respawn_label.add_theme_constant_override("outline_size", 10)
+    _respawn_ui.add_child(_respawn_label)
+    add_child(_respawn_ui)
+
+func _update_respawn_label() -> void:
+    if _respawn_label == null:
+        return
+    _respawn_label.text = "ВЫ ПОГИБЛИ\nРеспавн через %d" % int(ceil(_respawn_left))
