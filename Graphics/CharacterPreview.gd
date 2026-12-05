@@ -17,7 +17,7 @@ var _model: Node3D
 
 func _ready() -> void:
 	stretch = true
-	custom_minimum_size = Vector2(420, 480)
+	custom_minimum_size = Vector2(360, 300)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_build()

@@ -17,6 +17,9 @@ const PATHS := [
 	"res://Logic/CharacterStore.gd",
 	"res://Graphics/MainMenu.gd",
 	"res://Graphics/CharacterSelect.gd",
+	"res://Graphics/CharacterCreateForm.gd",
+	"res://Graphics/SkinGalleryStrip.gd",
+	"res://Graphics/CharacterDeleteDialog.gd",
 ]
 
 const REQUIRED_SKINS := ["Ch24_nonPBR", "Ch45_nonPBR"]
