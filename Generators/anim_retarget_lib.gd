@@ -119,6 +119,17 @@ static func retarget(src: Animation, fbx_skel: Skeleton3D, skin_skel: Skeleton3D
 		rest_s_g[p["n"]] = skin_skel.get_bone_global_rest(int(p["s"])).basis.get_rotation_quaternion()
 		rest_s_l[String(p["real"])] = skin_skel.get_bone_rest(int(p["s"])).basis.get_rotation_quaternion()
 
+	# 4.5) СОПРЯЖЕНИЕ ФРЕЙМОВ (04.12.26). Дельта источника считается в осях
+	# скелета FBX (Mixamo: up=+Y), а кости скина живут в осях своего скелета
+	# (UE-пак: up=+Z, потому что узел Skeleton3D повёрнут Rx(+90)). Если дельту
+	# применить как есть, поворот идёт вокруг НЕВЕРНОЙ оси: рука уходит
+	# вперёд-вверх (abduction 103.9° вместо 8-25°, замер temp/log_idle.txt).
+	# q_frame переводит вектор из фрейма FBX-скелета в фрейм скелета скина;
+	# для Mixamo→Mixamo он равен identity (регрессия старых скинов не меняется).
+	var q_frame := (skin_skel.global_transform.basis.get_rotation_quaternion().inverse()
+			* fbx_skel.global_transform.basis.get_rotation_quaternion()).normalized()
+	var q_frame_inv := q_frame.inverse()
+
 	# 5) Порядок «родители раньше детей»: FBX-кости и пары скина отдельно.
 	var f_order: Array = []
 	for fi in n_fbx:
@@ -167,7 +178,9 @@ static func retarget(src: Animation, fbx_skel: Skeleton3D, skin_skel: Skeleton3D
 		for p in pairs:
 			var f: int = p["f"]
 			var nm: String = p["n"]
-			g_s[nm] = ((g_f[f] as Quaternion) * (rest_f_g[f] as Quaternion).inverse()
+			var dlt: Quaternion = ((g_f[f] as Quaternion)
+					* (rest_f_g[f] as Quaternion).inverse()).normalized()
+			g_s[nm] = ((q_frame * dlt * q_frame_inv)
 					* (rest_s_g[nm] as Quaternion)).normalized()
 		for p in s_order:
 			var nm2: String = p["n"]
