@@ -267,10 +267,13 @@ func take_damage(amount: int, impulse_dir: Vector3 = Vector3.ZERO) -> void:
 func die() -> void:
 	is_dead = true
 	# Кукла-труп в месте смерти, отброс ∝ смертельному урону (заказ 18.11.26).
+	# t_0078: скелетный рэгдолл = РЕАЛЬНЫЙ скин падает физикой → меш НЕ скрываем.
 	var rag := get_node_or_null("Ragdoll")
+	var skeletal := false
 	if rag:
-		rag.activate(_last_hit_amount, _last_hit_dir)
-	mesh_node.hide()
+		skeletal = rag.activate(_last_hit_amount, _last_hit_dir)
+	if not skeletal:
+		mesh_node.hide()
 	floating_sprite.hide()
 	var col := get_node_or_null("CollisionShape3D")
 	if col:
@@ -282,6 +285,13 @@ func die() -> void:
 	respawn()
 
 func respawn() -> void:
+	# t_0078: сначала снимаем физ-кости рэгдолла, ПОТОМ ставим тело на точку
+	# спавна — иначе капсула телепортируется внутрь ещё живых RigidBody3D
+	# костей и move_and_slide recovery выталкивает врага (тот же корень, что
+	# у игрока: см. RagdollComponent.clear).
+	var rag := get_node_or_null("Ragdoll")
+	if rag and rag.has_method("clear"):
+		rag.clear()
 	global_position = spawn_pos
 	_patrol_idx = 0
 	_engaged = false
