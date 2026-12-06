@@ -66,10 +66,16 @@ func _generate_async() -> void:
 	await _gen_step("Рельеф ада...", _add_terrain)
 	await _gen_step("Шпили и камни...", _add_rocks)
 	# Навмеш нужен только серверу (там живёт ИИ мобов) — SPEC §7.4.
+	# t_0067: бейк навмеша — отдельный АСИНХРОННЫЙ шаг (см. _gen_navmesh_step),
+	# синхронные 138–160 мс складывались со спавном сущностей во фриз.
 	if NetRole.is_server():
-		await _gen_step("Навигация мобов...", _add_navmesh)
+		await _gen_navmesh_step()
 	await _gen_step("Лава и свет...", _add_lava)
-	await _gen_step("Существа и игрок...", _add_entities)
+	# t_0067: спавн разделён на 3 шага по кадрам — один синхронный
+	# _add_entities давал кадр 139 ms (первая холодная load player.tscn 83 ms).
+	await _gen_step("Игрок...", _add_player)
+	await _gen_step("Существа...", _add_mobs)
+	await _gen_step("Элитные боты...", _add_elite)
 
 	var profiler = preload("res://Logic/Diagnostics/MapProfiler.gd").new()
 	profiler.name = "MapProfiler"
@@ -79,11 +85,28 @@ func _generate_async() -> void:
 	if _loading_layer != null:
 		_loading_layer.queue_free()
 
+## Отдельный шаг для асинхронного бейка навмеша: _gen_step умеет ждать только
+## синхронные Callable, а бейк отдаётся через колбэк сервера навигации.
+func _gen_navmesh_step() -> void:
+	if _loading_label != null:
+		_loading_label.set_text("Навигация мобов...")
+	await get_tree().process_frame
+	var t0 := Time.get_ticks_usec()
+	await _add_navmesh()
+	var step_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	if step_ms > 50.0:
+		print("Runtime: HellArena step 'Навигация мобов...' (async) %.1f ms" % step_ms)
+	await get_tree().process_frame
+
 func _gen_step(text: String, fn: Callable) -> void:
 	if _loading_label != null:
 		_loading_label.set_text(text)
 	await get_tree().process_frame
+	var t0 := Time.get_ticks_usec()
 	fn.call()
+	var step_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	if step_ms > 50.0:
+		print("Runtime: HellArena step '%s' blocked main thread %.1f ms" % [text, step_ms])
 	await get_tree().process_frame
 
 func _make_loading_overlay() -> void:
@@ -238,6 +261,9 @@ func _add_scatter_group(group_name: String, mesh: Mesh, count: int, rng: RandomN
 ## Навмеш мобов: СИНХРОННЫЙ бейк из статических коллайдеров (чанки TerrainBuilder —
 ## trimesh рельефа; камни/шпили — цилиндры). Мобы HellEnemyBase ходят путями
 ## NavigationAgent3D: обходят препятствия вместо упора «лбом в стену».
+var _nav_bake_done := false
+var _player_spawned := false
+
 func _add_navmesh() -> void:
 	var region := NavigationRegion3D.new()
 	region.name = "NavRegion"
@@ -252,9 +278,25 @@ func _add_navmesh() -> void:
 	nm.cell_height = 0.3
 	region.navigation_mesh = nm
 	var data := NavigationMeshSourceGeometryData3D.new()
+	# t_0067: parse и сам бейк — навигационным сервером, вне main-потока.
+	# Синхронный bake_from_source_geometry_data блокировал кадр на 138–160 мс
+	# сразу после смены сцены (второй кусок «серого экрана» владельца).
 	NavigationServer3D.parse_source_geometry_data(nm, data, self)
-	NavigationServer3D.bake_from_source_geometry_data(nm, data)
+	_nav_bake_done = false
+	NavigationServer3D.bake_from_source_geometry_data_async(nm, data, _on_nav_bake_done)
+	var guard := 0
+	while not _nav_bake_done and guard < 3600:
+		guard += 1
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+	if not _nav_bake_done:
+		push_error("HellArena: async navmesh bake не завершился за 3600 кадров")
+		return
 	print("Runtime: navmesh baked: %d polygons" % nm.get_polygon_count())
+
+func _on_nav_bake_done() -> void:
+	_nav_bake_done = true
 
 ## Лава-лужи: эмиссивные диски + оранжевые OmniLight — «хаос в аду».
 func _add_lava():
@@ -295,19 +337,46 @@ func _add_lava():
 		light.position = Vector3(x, _height(x, z) + 1.6, z)
 		lava_root.add_child(light)
 
+## t_0067: берём ресурс из прогретого NPCTeleporter.PRELOADED — иначе первый load()
+## на main-потоке внутри новой сцены снова холодный (замер: 375 ms вместо 31 ms).
+func _res(path: String) -> Resource:
+	if NPCTeleporter.PRELOADED.has(path):
+		return NPCTeleporter.PRELOADED[path]
+	if ResourceLoader.exists(path):
+		return load(path)
+	push_warning("HellArena: ресурс не найден: %s" % path)
+	return null
+
 func _add_entities():
+	_add_player()
+	_add_mobs()
+	_add_elite()
+
+func _add_player() -> void:
 	# Спавн сущностей — ТОЛЬКО на сервере (SPEC §2.3/§7.4): клиенты получают
 	# готовых игроков/мобов репликацией, а не создают своих.
 	# В оффлайне is_server() == true, так что сингл работает как раньше.
 	if not NetRole.is_server():
 		return
+	var _t0 := Time.get_ticks_usec()
+	var player_scene: PackedScene = _res("res://Scenes/player.tscn") as PackedScene
+	if player_scene == null:
+		push_error("HellArena: player.tscn не загрузилась — арена без игрока")
+		return
+	var player = player_scene.instantiate()
+	player.position = Vector3(0, _height(0, 0) + 1.5, 0)
+	add_child(player)
+	_player_spawned = true
+	print("Runtime: _add_player %.1f ms" % (float(Time.get_ticks_usec() - _t0) / 1000.0))
 
-	# Игрок в центре (смерть в аду возвращает его на MainArena).
-	var player_scene = load("res://Scenes/player.tscn")
-	if player_scene:
-		var player = player_scene.instantiate()
-		player.position = Vector3(0, _height(0, 0) + 1.5, 0)
-		add_child(player)
+func _add_mobs() -> void:
+	if not NetRole.is_server():
+		return
+	if not _player_spawned:
+		# Игрока нет — мобы без цели бессмысленны (и это признак сорванного шага выше).
+		push_error("HellArena: _add_mobs без игрока — шаг _add_player не отработал")
+		return
+	var _t0 := Time.get_ticks_usec()
 
 	# Непись-телепортер — тот же, что на других картах (список 3 карт по Z).
 	var npc := NPCTeleporter.new()
@@ -317,10 +386,12 @@ func _add_entities():
 
 	# 5 ближних кольцом r=16, 5 дальних r=26 (верб. юзера). Скин по поведению:
 	# мили — Demon, дальний — Ganfaul; без сцены скина — капсульный фолбэк.
-	var melee_skin: PackedScene = load(MELEE_SKIN) if ResourceLoader.exists(MELEE_SKIN) else null
-	var ranged_skin: PackedScene = load(RANGED_SKIN) if ResourceLoader.exists(RANGED_SKIN) else null
+	var melee_skin: PackedScene = _res(MELEE_SKIN) as PackedScene
+	var ranged_skin: PackedScene = _res(RANGED_SKIN) as PackedScene
+	var _ms_skins := float(Time.get_ticks_usec() - _t0) / 1000.0
+	_t0 = Time.get_ticks_usec()
 	if melee_skin == null or ranged_skin == null:
-		print("Runtime: скины врагов не найдены — красные капсулы (фолбэк)")
+		push_warning("HellArena: скины врагов не найдены — красные капсулы (фолбэк)")
 	for i in 5:
 		var ang := TAU * i / 5.0
 		var mx := cos(ang) * 16.0
@@ -338,12 +409,19 @@ func _add_entities():
 		add_child(r)
 
 	# Элитные боты (Q38, заказ юзера 19.11.26): Whiteclown N Hallin ×3 кольцом
+	print("Runtime: _add_mobs skins %.1f ms, mobs %.1f ms" % [
+		_ms_skins, float(Time.get_ticks_usec() - _t0) / 1000.0])
+
+func _add_elite() -> void:
+	if not NetRole.is_server():
+		return
+	var _t0 := Time.get_ticks_usec()
 	# r=36 — «в аду они вражеские, урон повышенный, здоровье типа боссы,
 	# размером побольше». Таргет — игрок (BotEnemy._acquire_target); мобы ада
 	# на элиту не реагируют (таргетят только группу player).
-	var elite_skin: PackedScene = load(ELITE_SKIN) if ResourceLoader.exists(ELITE_SKIN) else null
+	var elite_skin: PackedScene = _res(ELITE_SKIN) as PackedScene
 	if elite_skin == null:
-		print("Runtime: скин элиты не найден — красные капсулы (фолбэк)")
+		push_warning("HellArena: скин элиты не найден — красные капсулы (фолбэк)")
 	for i in 3:
 		var eang := TAU * i / 3.0 + 0.5
 		var ex := cos(eang) * 36.0
@@ -352,6 +430,7 @@ func _add_entities():
 		e.name = "EliteBot_%d" % i
 		e.position = Vector3(ex, _height(ex, ez) + 0.2, ez)
 		add_child(e)
+	print("Runtime: _add_elite %.1f ms" % (float(Time.get_ticks_usec() - _t0) / 1000.0))
 
 ## Враг скина: сцена (CharacterBody3D + модель) получает поведенческий скрипт
 ## ДО add_child — _ready отработает уже на скиннутом теле.

@@ -16,6 +16,23 @@ const MAPS := [
 	{"title": "Гнилодолье", "path": "res://Scenes/Rotmarsh.tscn"},
 ]
 
+## t_0067: тяжёлые зависимости карты, которые раньше грузились ХОЛОДНЫМИ на
+## main-потоке уже внутри новой сцены (первый кадр = фриз 543 ms, «серый экран»).
+## Прогреваются в том же фоновом потоке ДО смены сцены.
+const DEPS := {
+	"res://Scenes/HellArena.tscn": [
+		"res://Scenes/player.tscn",
+		"res://Scenes/enemy_Demon_T_Wiezzorek.tscn",
+		"res://Scenes/enemy_Ganfaul_M_Aure.tscn",
+		"res://Scenes/enemy_Whiteclown_N_Hallin.tscn",
+	],
+}
+
+## Держатель прогретых ресурсов: после load_threaded_get() ресурс обязан
+## удерживаться ссылкой, иначе кэш его выгружает и первый load() в новой
+## сцене снова холодный (замер: 375 ms против 31 ms).
+static var PRELOADED := {}
+
 var _prompt: CanvasLayer
 var _dialog: CanvasLayer
 var _dialog_open := false
@@ -201,6 +218,18 @@ func _go(path: String) -> void:
 		push_error("NPCTeleporter: load_threaded_request '%s' failed err=%d" % [path, req])
 		_changing = false
 		return
+	# t_0067: прогреваем ЗАВИСИМЫЕ ресурсы сцены в том же фоновом потоке.
+	# Без этого первый кадр после смены сцены сам грузит player.tscn и скины
+	# врагов на main-потоке: замер до фикса — player 355 ms, скины 454 ms
+	# (итого фриз 543 ms = «серый экран» владельца).
+	var warmed := 0
+	for dep in DEPS.get(path, []):
+		if ResourceLoader.load_threaded_request(dep, "", true) == OK:
+			warmed += 1
+		else:
+			push_warning("NPCTeleporter: dep '%s' не запрошен (ошибка прогрева)" % dep)
+	if warmed > 0:
+		print("NPCTeleporter: прогреваю %d зависимых ресурсов для '%s'" % [warmed, path])
 	_transition(path)
 
 ## Асинхронный переход: кадры крутятся, юзер видит прогресс, ввод не блокируется.
@@ -208,24 +237,44 @@ func _go(path: String) -> void:
 func _transition(path: String) -> void:
 	var overlay := _make_transition_overlay()
 	var guard := 0
+	var deps: Array = DEPS.get(path, [])
+	var pending: Array = []
 	while guard < 3600:
 		guard += 1
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return
-		var status := ResourceLoader.load_threaded_get_status(path)
-		if status == ResourceLoader.THREAD_LOAD_LOADED:
-			break
-		if status != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			push_error("NPCTeleporter: threaded load '%s' status=%d" % [path, status])
+		# Сцена и все зависимости должны быть готовы до смены — иначе
+		# холодный load ляжет на первый кадр новой сцены (корень t_0067).
+		pending.clear()
+		for p in [path] + deps:
+			var st := ResourceLoader.load_threaded_get_status(p)
+			if st == ResourceLoader.THREAD_LOAD_LOADED:
+				continue
+			if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				pending.append(p)
+				continue
+			push_error("NPCTeleporter: threaded load '%s' status=%d" % [p, st])
 			overlay.queue_free()
 			_changing = false
 			return
+		if pending.is_empty():
+			break
 	if guard >= 3600:
-		push_error("NPCTeleporter: threaded load '%s' timeout" % path)
+		push_error("NPCTeleporter: threaded load '%s' timeout, ждём %s" % [path, str(pending)])
 		overlay.queue_free()
 		_changing = false
 		return
+	# Тянем зависимости из кэша — теперь они горячие для первой сцены.
+	# t_0067: держим ссылки в PRELOADED, иначе ресурс выгружается и первый
+	# load() в HellArena снова холодный (замер: 375 ms против 31 ms в повторном
+	# прогоне с тёплым кэшем — т.е. дорогая именно загрузка, не instantiate).
+	for dep in deps:
+		var res = ResourceLoader.load_threaded_get(dep)
+		if res == null:
+			push_error("NPCTeleporter: dep '%s' не получен после прогрева" % dep)
+		else:
+			PRELOADED[dep] = res
 	var packed = ResourceLoader.load_threaded_get(path)
 	if packed == null:
 		push_error("NPCTeleporter: load_threaded_get '%s' returned null" % path)
