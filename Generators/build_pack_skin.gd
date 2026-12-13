@@ -57,6 +57,10 @@ func _build(id: String) -> void:
 	if skel == null:
 		print("  FAIL: no Skeleton3D in outfit")
 		return
+	var body_skel := _find_skel(body_root)
+	if body_skel == null:
+		print("  FAIL: no Skeleton3D in body")
+		return
 
 	# ПЛОСКАЯ иерархия как у Ch24: PlayerModel/Skeleton3D. Анимационные треки
 	# адресуют "Skeleton3D:<кость>", а FBX кладёт между корнем и скелетом
@@ -81,7 +85,7 @@ func _build(id: String) -> void:
 	for entry in body_local:
 		var mi: MeshInstance3D = entry[0]
 		mi.reparent(skel, false)
-		mi.transform = entry[1]
+		_rebind_body_mesh(mi, entry[1], skel, body_skel)
 		_assign_material(mi, outfit_tex, gender, hair_n)
 
 	# Сокеты
@@ -142,6 +146,135 @@ func _load_fbx(path: String) -> Node:
 func _find_skel(n: Node) -> Skeleton3D:
 	var arr := n.find_children("*", "Skeleton3D", true, false)
 	return arr[0] if arr.size() > 0 else null
+
+## t_0176: перепривязка меша тела на outfit-скелет + вжатие под одежду.
+## Диагноз (temp/probe4.gd, срезы радиусов тело vs одежда в bind-позе): полный
+## меш тела SuperHero_* рендерится поверх одежды и торчит наружу на 1.5–6 см
+## (бёдра/таз, грудь). В UE тело под одеждой не рендерится; здесь вжимаем
+## вершины тела к их доминирующей кости и пересобираем Skin с bind-позами
+## outfit-скелета (bind = inv(outfit_rest)), чтобы тело деформировалось точно
+## как одежда. Вершины запекаются в outfit-skeleton space: v_os = xf * v,
+## mi.transform = IDENTITY. Открытые зоны (голова, кисти, пальцы) не вжимаются.
+func _rebind_body_mesh(mi: MeshInstance3D, xf: Transform3D, skel: Skeleton3D, body_skel: Skeleton3D) -> void:
+	if mi.mesh == null or mi.skin == null:
+		mi.transform = xf
+		return
+	var old_skin := mi.skin
+	# Новый Skin — в порядке костей outfit-скелета: bind = inv(global_rest).
+	# ARRAY_BONES меша перемапливаем: индекс старого skin -> индекс кости outfit.
+	var new_skin := Skin.new()
+	var bone_rest := {}  # bone_name -> global rest в outfit-скелете
+	for oi in skel.get_bone_count():
+		var rest := skel.get_bone_global_rest(oi)
+		bone_rest[skel.get_bone_name(oi)] = rest
+		new_skin.add_bind(oi, rest.affine_inverse())
+	var remap := {}  # old bind idx -> outfit bone idx
+	var pelvis_idx := skel.find_bone("pelvis")
+	for i in old_skin.get_bind_count():
+		var bname: StringName = body_skel.get_bone_name(old_skin.get_bind_bone(i))
+		var oi := skel.find_bone(bname)
+		remap[i] = oi if oi >= 0 else pelvis_idx
+	var new_mesh := ArrayMesh.new()
+	for si in mi.mesh.get_surface_count():
+		var arrays := mi.mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		# Тип/stride костей у FBX-мешей разный: тело — PackedInt32Array x8 влияний,
+		# мелкие меши (глаза/волосы) могут быть PackedByteArray x4. Сохраняем
+		# исходный тип Variant как есть (probe7: roundtrip int32 работает, а
+		# принудительный PackedInt32Array ломал byte-меши в add_surface_from_arrays).
+		var bones = arrays[Mesh.ARRAY_BONES]
+		var weights = arrays[Mesh.ARRAY_WEIGHTS]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
+		var has_tangent := tangents.size() == verts.size() * 4
+		var has_normal := normals.size() == verts.size()
+		var stride := 0
+		if bones != null and verts.size() > 0 and bones.size() % verts.size() == 0:
+			stride = bones.size() / verts.size()
+		for vi in verts.size():
+			var v := xf * verts[vi]
+			if stride > 0 and weights != null and weights.size() >= (vi + 1) * stride:
+				var bi := 0
+				var bw := -1.0
+				for k in stride:
+					var w: float = weights[vi * stride + k]
+					if w > bw:
+						bw = w
+						bi = int(bones[vi * stride + k])
+					bones[vi * stride + k] = remap.get(int(bones[vi * stride + k]), pelvis_idx)
+				var bname: StringName = body_skel.get_bone_name(old_skin.get_bind_bone(bi))
+				var f := _shrink_factor(bname)
+				# ball_ (пальцы) вжимаем к origin кости foot_: origin самой ball_ у пальцев,
+				# вжатие к ней — почти no-op, пальцы noble/wizard торчали из обуви (probe10).
+				var oname := bname
+				if bname.begins_with("ball_"):
+					oname = "foot_" + bname.trim_prefix("ball_")
+				if f < 1.0 and bone_rest.has(oname):
+					var o: Vector3 = bone_rest[oname].origin
+					v = o + (v - o) * f
+			verts[vi] = v
+			if has_normal:
+				normals[vi] = (xf.basis * normals[vi]).normalized()
+			if has_tangent:
+				var t := Vector3(tangents[vi * 4], tangents[vi * 4 + 1], tangents[vi * 4 + 2])
+				t = (xf.basis * t).normalized()
+				tangents[vi * 4] = t.x
+				tangents[vi * 4 + 1] = t.y
+				tangents[vi * 4 + 2] = t.z
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		if stride > 0:
+			arrays[Mesh.ARRAY_BONES] = bones
+		if has_normal:
+			arrays[Mesh.ARRAY_NORMAL] = normals
+		if has_tangent:
+			arrays[Mesh.ARRAY_TANGENT] = tangents
+		# Custom-слоты FBX (глаза/брови: ARRAY_CUSTOM0 = PackedFloat32Array) движок
+		# в add_surface_from_arrays принимает только как PackedByteArray (probe8:
+		# roundtrip без изменений падает именно на них) — данные не используются, сбрасываем.
+		for ci in range(Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_CUSTOM0 + 4):
+			if arrays[ci] != null and not (arrays[ci] is PackedByteArray):
+				arrays[ci] = null
+		new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var old_mat = mi.mesh.surface_get_material(si)
+		if old_mat and si < new_mesh.get_surface_count():
+			new_mesh.surface_set_material(si, old_mat)
+	if new_mesh.get_surface_count() == 0:
+		print("  WARN rebind: no surfaces for ", mi.name, " — keeping original mesh")
+		mi.transform = xf
+		return
+	mi.mesh = new_mesh
+	mi.skin = new_skin
+	mi.transform = Transform3D.IDENTITY
+
+## Коэффициент вжатия вершин тела к доминирующей кости (по имени кости).
+## Открытые зоны не трогаем: голова (у wizard/noble головы в outfit нет),
+## кисти и пальцы. Бёдра торчат сильнее всего (до 6 см) — вжатие 0.78.
+func _shrink_factor(bone_name: String) -> float:
+	if bone_name == "Head" or bone_name.begins_with("hand_") or "_leaf" in bone_name:
+		return 1.0
+	if bone_name.begins_with("index_") or bone_name.begins_with("middle_") \
+			or bone_name.begins_with("pinky_") or bone_name.begins_with("ring_") \
+			or bone_name.begins_with("thumb_"):
+		return 1.0
+	if bone_name.begins_with("thigh_") or bone_name.begins_with("calf_"):
+		return 0.78
+	if bone_name.begins_with("foot_") or bone_name.begins_with("ball_"):
+		# probe10: мужские стопы торчали из обуви на 0.6–3.1 см при 0.95; при 0.80
+		# (и вжатии ball_ к foot_) оставалось до 2.2 см на пальцах — нужно 0.70
+		return 0.70
+	if bone_name == "neck_01":
+		return 0.85
+	if bone_name == "spine_03":
+		# probe10: верх груди noble_male торчал у горжета на 0.7–2.3 см при 0.82
+		return 0.76
+	if bone_name.begins_with("clavicle_"):
+		# probe10: верх груди noble_male у горжета торчал до 2.2 см (доминанта clavicle_)
+		return 0.74
+	if bone_name.begins_with("upperarm_") or bone_name.begins_with("lowerarm_"):
+		return 0.82
+	if bone_name == "pelvis" or bone_name.begins_with("spine_"):
+		return 0.82
+	return 0.9
 
 ## Убрать промежуточный Armature: скелет становится прямым ребёнком корня скина,
 ## его трансформ = трансформ Armature (Z-up→Y-up), дети скелета едут вместе с ним.

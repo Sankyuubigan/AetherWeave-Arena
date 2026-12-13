@@ -21,9 +21,9 @@
 [ext_resource type="ArrayMesh" path="res://Graphics/PlayerModelLocal/knight_female/mesh_9.res" id="19_ijgha"]
 [ext_resource type="Skin" path="res://Graphics/PlayerModelLocal/knight_female/skin_9.res" id="20_dppgn"]
 
-[node name="PlayerModel2" type="Node3D" unique_id=1974555376]
+[node name="PlayerModel2" type="Node3D" unique_id=232975803]
 
-[node name="Skeleton3D" type="Skeleton3D" parent="." unique_id=729559824]
+[node name="Skeleton3D" type="Skeleton3D" parent="." unique_id=1893637810]
 transform = Transform3D(1, -8.742278e-08, 0, 0, 0, 1, -8.742278e-08, -1, 0, 0, 0, 0)
 bones/0/name = "root"
 bones/0/parent = -1
@@ -546,60 +546,60 @@ bones/64/rotation = Quaternion(-3.9443045e-31, 0.00017269056, 5.4210115e-20, 1)
 bones/64/scale = Vector3(1, 1.0000001, 1)
 bones/64/skin_scale = Vector3(1, 1, 1)
 
-[node name="Female_Knight_Acc_Pauldrons_Round" type="MeshInstance3D" parent="Skeleton3D" unique_id=1259049885]
+[node name="Female_Knight_Acc_Pauldrons_Round" type="MeshInstance3D" parent="Skeleton3D" unique_id=2006670529]
 mesh = ExtResource("1_0m3y1")
 skin = ExtResource("2_nl26q")
 
-[node name="Female_Knight_Acc_Scarf" type="MeshInstance3D" parent="Skeleton3D" unique_id=1879454793]
+[node name="Female_Knight_Acc_Scarf" type="MeshInstance3D" parent="Skeleton3D" unique_id=1432431819]
 mesh = ExtResource("3_job41")
 skin = ExtResource("4_xy7ua")
 
-[node name="Female_Knight_Arms" type="MeshInstance3D" parent="Skeleton3D" unique_id=102173391]
+[node name="Female_Knight_Arms" type="MeshInstance3D" parent="Skeleton3D" unique_id=607105539]
 mesh = ExtResource("5_c8rjm")
 skin = ExtResource("6_hwbqb")
 
-[node name="Female_Knight_Body_Armor" type="MeshInstance3D" parent="Skeleton3D" unique_id=781208701]
+[node name="Female_Knight_Body_Armor" type="MeshInstance3D" parent="Skeleton3D" unique_id=1473355174]
 mesh = ExtResource("7_6kw4n")
 skin = ExtResource("8_481cc")
 
-[node name="Female_Knight_Feet_Armor" type="MeshInstance3D" parent="Skeleton3D" unique_id=1863471577]
+[node name="Female_Knight_Feet_Armor" type="MeshInstance3D" parent="Skeleton3D" unique_id=2087718068]
 mesh = ExtResource("9_qutit")
 skin = ExtResource("10_qa1m4")
 
-[node name="Female_Knight_Head_Armet" type="MeshInstance3D" parent="Skeleton3D" unique_id=2030472705]
+[node name="Female_Knight_Head_Armet" type="MeshInstance3D" parent="Skeleton3D" unique_id=1671608911]
 mesh = ExtResource("11_qrjxp")
 skin = ExtResource("12_bhyl2")
 
-[node name="Female_Knight_Legs_Armor" type="MeshInstance3D" parent="Skeleton3D" unique_id=1014993124]
+[node name="Female_Knight_Legs_Armor" type="MeshInstance3D" parent="Skeleton3D" unique_id=1696170289]
 mesh = ExtResource("13_a8fye")
 skin = ExtResource("14_5yo2s")
 
-[node name="Eyebrows" type="MeshInstance3D" parent="Skeleton3D" unique_id=412798644]
+[node name="Eyebrows" type="MeshInstance3D" parent="Skeleton3D" unique_id=1519991684]
 mesh = ExtResource("15_7kx2u")
 skin = ExtResource("16_vq6po")
 
-[node name="Eyes" type="MeshInstance3D" parent="Skeleton3D" unique_id=768728128]
+[node name="Eyes" type="MeshInstance3D" parent="Skeleton3D" unique_id=1678851300]
 mesh = ExtResource("17_eqm6i")
 skin = ExtResource("18_kvh0a")
 
-[node name="Superhero_Female" type="MeshInstance3D" parent="Skeleton3D" unique_id=1338226437]
+[node name="Superhero_Female" type="MeshInstance3D" parent="Skeleton3D" unique_id=1930296160]
 mesh = ExtResource("19_ijgha")
 skin = ExtResource("20_dppgn")
 
-[node name="Socket_HandR" type="BoneAttachment3D" parent="Skeleton3D" unique_id=100434108]
+[node name="Socket_HandR" type="BoneAttachment3D" parent="Skeleton3D" unique_id=178127899]
 bone_name = "hand_r"
 bone_idx = 34
 
-[node name="Socket_HandL" type="BoneAttachment3D" parent="Skeleton3D" unique_id=1964470690]
+[node name="Socket_HandL" type="BoneAttachment3D" parent="Skeleton3D" unique_id=374796235]
 bone_name = "hand_l"
 bone_idx = 10
 
-[node name="Socket_Head" type="BoneAttachment3D" parent="Skeleton3D" unique_id=776000563]
+[node name="Socket_Head" type="BoneAttachment3D" parent="Skeleton3D" unique_id=1942612710]
 bone_name = "Head"
 bone_idx = 6
 
-[node name="Socket_CastOrigin" type="Marker3D" parent="." unique_id=1684233081]
+[node name="Socket_CastOrigin" type="Marker3D" parent="." unique_id=83487258]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0.4)
 
-[node name="Socket_CameraPivot" type="Marker3D" parent="." unique_id=1303187179]
+[node name="Socket_CameraPivot" type="Marker3D" parent="." unique_id=1779734749]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.7, 1.5, 0)

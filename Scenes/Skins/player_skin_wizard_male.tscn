@@ -19,9 +19,9 @@
 [ext_resource type="ArrayMesh" path="res://Graphics/PlayerModelLocal/wizard_male/mesh_8.res" id="17_1jmtf"]
 [ext_resource type="Skin" path="res://Graphics/PlayerModelLocal/wizard_male/skin_8.res" id="18_ng8rj"]
 
-[node name="PlayerModel5" type="Node3D" unique_id=1364067198]
+[node name="PlayerModel5" type="Node3D" unique_id=822443874]
 
-[node name="Skeleton3D" type="Skeleton3D" parent="." unique_id=173031489]
+[node name="Skeleton3D" type="Skeleton3D" parent="." unique_id=1308040706]
 transform = Transform3D(1, -8.742278e-08, 0, 0, 0, 1, -8.742278e-08, -1, 0, 0, 0, 0)
 bones/0/name = "root"
 bones/0/parent = -1
@@ -544,56 +544,56 @@ bones/64/rotation = Quaternion(1.4901161e-08, -4.3711392e-08, 6.5135044e-16, 1)
 bones/64/scale = Vector3(1, 1, 1)
 bones/64/skin_scale = Vector3(1, 1, 1)
 
-[node name="Male_Wizard_Arms" type="MeshInstance3D" parent="Skeleton3D" unique_id=447972332]
+[node name="Male_Wizard_Arms" type="MeshInstance3D" parent="Skeleton3D" unique_id=38557178]
 mesh = ExtResource("1_vx4ma")
 skin = ExtResource("2_u6yxg")
 
-[node name="Male_Wizard_Body" type="MeshInstance3D" parent="Skeleton3D" unique_id=1258515986]
+[node name="Male_Wizard_Body" type="MeshInstance3D" parent="Skeleton3D" unique_id=1013857783]
 mesh = ExtResource("3_i55v5")
 skin = ExtResource("4_3li7j")
 
-[node name="Male_Wizard_Body_Belt" type="MeshInstance3D" parent="Skeleton3D" unique_id=619986283]
+[node name="Male_Wizard_Body_Belt" type="MeshInstance3D" parent="Skeleton3D" unique_id=315610360]
 mesh = ExtResource("5_lrewi")
 skin = ExtResource("6_r3lwk")
 
-[node name="Male_Wizard_Body_BeltOrnament" type="MeshInstance3D" parent="Skeleton3D" unique_id=700910769]
+[node name="Male_Wizard_Body_BeltOrnament" type="MeshInstance3D" parent="Skeleton3D" unique_id=1700784349]
 mesh = ExtResource("7_cesy0")
 skin = ExtResource("8_4nl6o")
 
-[node name="Male_Wizard_Feet" type="MeshInstance3D" parent="Skeleton3D" unique_id=1455027083]
+[node name="Male_Wizard_Feet" type="MeshInstance3D" parent="Skeleton3D" unique_id=1945519116]
 mesh = ExtResource("9_0wefy")
 skin = ExtResource("10_6xqwb")
 
-[node name="Male_Wizard_Legs" type="MeshInstance3D" parent="Skeleton3D" unique_id=1250556318]
+[node name="Male_Wizard_Legs" type="MeshInstance3D" parent="Skeleton3D" unique_id=1631479277]
 mesh = ExtResource("11_vjwiq")
 skin = ExtResource("12_liruj")
 
-[node name="Eyebrows" type="MeshInstance3D" parent="Skeleton3D" unique_id=1537153093]
+[node name="Eyebrows" type="MeshInstance3D" parent="Skeleton3D" unique_id=1870392218]
 mesh = ExtResource("13_xr3gx")
 skin = ExtResource("14_gehig")
 
-[node name="Eyes" type="MeshInstance3D" parent="Skeleton3D" unique_id=238332655]
+[node name="Eyes" type="MeshInstance3D" parent="Skeleton3D" unique_id=225309917]
 mesh = ExtResource("15_4pv8b")
 skin = ExtResource("16_jeexv")
 
-[node name="SuperHero_Male" type="MeshInstance3D" parent="Skeleton3D" unique_id=7074481]
+[node name="SuperHero_Male" type="MeshInstance3D" parent="Skeleton3D" unique_id=139134269]
 mesh = ExtResource("17_1jmtf")
 skin = ExtResource("18_ng8rj")
 
-[node name="Socket_HandR" type="BoneAttachment3D" parent="Skeleton3D" unique_id=402068734]
+[node name="Socket_HandR" type="BoneAttachment3D" parent="Skeleton3D" unique_id=994119015]
 bone_name = "hand_r"
 bone_idx = 34
 
-[node name="Socket_HandL" type="BoneAttachment3D" parent="Skeleton3D" unique_id=7441772]
+[node name="Socket_HandL" type="BoneAttachment3D" parent="Skeleton3D" unique_id=360949351]
 bone_name = "hand_l"
 bone_idx = 10
 
-[node name="Socket_Head" type="BoneAttachment3D" parent="Skeleton3D" unique_id=2030681882]
+[node name="Socket_Head" type="BoneAttachment3D" parent="Skeleton3D" unique_id=2028861583]
 bone_name = "Head"
 bone_idx = 6
 
-[node name="Socket_CastOrigin" type="Marker3D" parent="." unique_id=1104200398]
+[node name="Socket_CastOrigin" type="Marker3D" parent="." unique_id=1673412481]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0.4)
 
-[node name="Socket_CameraPivot" type="Marker3D" parent="." unique_id=477575822]
+[node name="Socket_CameraPivot" type="Marker3D" parent="." unique_id=1432580490]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.7, 1.5, 0)
