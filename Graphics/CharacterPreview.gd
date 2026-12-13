@@ -3,12 +3,19 @@ extends SubViewportContainer
 ##
 ## Самодостаточный компонент: собирает SubViewport + Environment + камеру + два
 ## источника света + контейнер модели, грузит сцену скина и проигрывает Idle из
-## `shared_animations.res`. Вращение модели — в `_process`.
+## ТОЙ ЖЕ библиотеки, что и игра (dual: треки Mixamo + UE). Вращение модели — в
+## `_process`.
 ##
 ## Вынесено из CharacterSelect.gd, чтобы файл экрана не разрастался
 ## (правило проекта: ≤500 строк на файл).
 
-const ANIMS := "res://Graphics/Animations/shared_animations.res"
+## Библиотека анимаций превью ОБЯЗАНА совпадать с игровой
+## (PlayerAnimationComponent: `locomotion_dual.res`). Dual-библиотека содержит
+## треки ОБОИХ ригов в одном клипе: Mixamo (старые скины) + UE (новые скины
+## пака). На чисто-Mixamo `shared_animations.res` новые UE-скины стоят в T-позе:
+## ни один трек не находит свою кость (0/53), AnimationPlayer «играет» вхолостую.
+const ANIMS_DUAL := "res://Graphics/AnimationsLocal/locomotion_dual.res"
+const ANIMS_FALLBACK := "res://Graphics/Animations/shared_animations.res"
 const SPIN_SPEED := 0.5
 
 var _viewport: SubViewport
@@ -102,9 +109,8 @@ func _clear() -> void:
 	_model = null
 
 func _play_idle(model: Node3D) -> void:
-	var lib = load(ANIMS)
-	if not (lib is AnimationLibrary):
-		push_warning("[CharacterPreview] нет библиотеки анимаций: %s" % ANIMS)
+	var lib := _anim_library()
+	if lib == null:
 		return
 	if not lib.has_animation("Idle"):
 		push_warning("[CharacterPreview] в библиотеке нет анимации Idle")
@@ -112,8 +118,37 @@ func _play_idle(model: Node3D) -> void:
 	var ap := AnimationPlayer.new()
 	ap.name = "PreviewAnim"
 	model.add_child(ap)
-	# Треки в shared_animations.res заданы относительно корня модели скина —
+	# Треки в библиотеке заданы относительно корня модели скина —
 	# ровно как в player.tscn (root_node = "../PlayerModel").
 	ap.root_node = NodePath("..")
 	ap.add_animation_library("", lib)
+	_warn_if_rig_mismatch(model, lib.get_animation("Idle"))
 	ap.play("Idle")
+
+## Библиотека анимаций: игровая dual, fallback — чисто-Mixamo.
+func _anim_library() -> AnimationLibrary:
+	var path := ANIMS_DUAL if ResourceLoader.exists(ANIMS_DUAL) else ANIMS_FALLBACK
+	var lib = load(path)
+	if not (lib is AnimationLibrary):
+		push_warning("[CharacterPreview] нет библиотеки анимаций: %s" % path)
+		return null
+	return lib
+
+## Гейт рига: если ни один трек клипа не находит кость скелета модели —
+## превью покажет T-позу. Молчать нельзя (баг m_0243: новые UE-скины стояли
+## в T-позе без единой ошибки в логе).
+func _warn_if_rig_mismatch(model: Node3D, anim: Animation) -> void:
+	var skels := model.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty() or anim == null:
+		return
+	var sk: Skeleton3D = skels[0]
+	var bones := {}
+	for i in sk.get_bone_count():
+		bones[sk.get_bone_name(i)] = true
+	var matched := 0
+	for t in anim.get_track_count():
+		if bones.has(str(anim.track_get_path(t)).get_slice(":", 1)):
+			matched += 1
+	if matched == 0:
+		push_warning("[CharacterPreview] риг скина %s не совпал с клипом Idle (0/%d треков) — будет T-поза" % [
+			model.name, anim.get_track_count()])
