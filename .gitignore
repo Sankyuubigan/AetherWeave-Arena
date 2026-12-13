@@ -1,6 +1,15 @@
 # Godot 4 specific
 .godot/
 *.translation
+# *.gdc — байткод GDScript: генерируется экспортом и headless-прогонами Godot 4.8.
+# В git не tracked ни одного файла (проверено 3 дек 2026: 206 untracked, 0 tracked).
+# *.gdc.uid — UID-сайдкар для этого байткода (не для .gd-исходника), тоже артефакт.
+*.gdc
+*.gdc.uid
+# project.binary — скомпилированный снимок project.godot. Если он лежит в корне,
+# Godot грузит ЕГО, а не project.godot (проверено 3 дек 2026: stale-файл вёл
+# сразу в MainArena мимо MainMenu). Генерируется экспортом/движком — в git нельзя.
+/project.binary
 # export_presets.cfg — В РЕПО: без него сборка билда невоспроизводима
 # (пресеты Windows Client + Linux Dedicated Server, фильтры include/exclude).
 
@@ -14,6 +23,9 @@
 
 # Project specific
 /test/
+# @test/ — временная свалка проверок (фикстуры verify_entry, stale project.binary);
+# шаблон /test/ её не покрывает.
+/@test/
 /Graphics/PlayerModel/
 /Graphics/EnemyModel/raw/
 /Graphics/Animations
