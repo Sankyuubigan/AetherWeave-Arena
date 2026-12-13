@@ -10,6 +10,9 @@ extends CanvasLayer
 signal closed()
 
 const W := 460
+## Главное меню — тот же путь, что у кнопки «В меню» на экране выбора
+## персонажа (CharacterSelect._on_back_pressed, MAIN_MENU там же).
+const MAIN_MENU := "res://Scenes/MainMenu.tscn"
 
 var is_open := false
 var _panel: PanelContainer
@@ -208,7 +211,7 @@ func _build() -> void:
 	join_row.add_child(_join_btn)
 
 	_leave_btn = Button.new()
-	_leave_btn.text = "Выйти в одиночку"
+	_leave_btn.text = "Выйти в меню"
 	_leave_btn.custom_minimum_size = Vector2(0, 30)
 	_leave_btn.pressed.connect(_on_leave_pressed)
 	box.add_child(_leave_btn)
@@ -357,12 +360,21 @@ func _on_join_pressed() -> void:
 	_refresh()
 
 func _on_leave_pressed() -> void:
+	# Паттерн CharacterSelect._on_back_pressed («В меню»): если сессия
+	# сетевая — корректно выйти из неё (nm.leave()), затем в главное меню.
+	# В оффлайне leave() не нужен, но в меню уходим так же.
 	var nm := _net()
-	if nm == null:
-		return
-	nm.leave()
-	_set_status("Одиночная игра", Color(1, 1, 1, 0.7))
-	_refresh()
+	if nm != null and nm.is_networked():
+		nm.leave()
+	# NetMenu — автолоад: без panel_hide() открытая панель переживёт
+	# смену сцены и накроет главное меню. panel_hide() (не close()) —
+	# чтобы не ставить CAPTURED: в меню курсор должен быть VISIBLE.
+	panel_hide()
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	var err := get_tree().change_scene_to_file(MAIN_MENU)
+	if err != OK:
+		open()
+		_set_status("Не удалось вернуться в меню: %s" % error_string(err), Color(1, 0.4, 0.4))
 
 ## ── Дуэли (Фаза 3) ─────────────────────────────────────────────────────────
 
@@ -428,7 +440,8 @@ func _refresh() -> void:
 	var net: bool = nm != null and nm.is_networked()
 	_apply_transport_visibility()
 	_host_btn.disabled = net
-	_leave_btn.disabled = not net
+	# «Выйти в меню» доступна всегда (как «В меню» на экране выбора
+	# персонажа): и в сети, и в оффлайне.
 	_ip_edit.editable = not net
 	_port_edit.editable = not net
 	_lobby_edit.editable = not net
