@@ -17,6 +17,10 @@ const IMPULSE_PER_DAMAGE := 0.4   # Н·с за единицу урона (∝ �
 const IMPULSE_CAP := 60.0         # потолок урона в формуле (гигантский AoE не улетает на Луну)
 const UP_BIAS := 0.45             # подъёмная доля импульса — дуга, не в пол
 const MAX_BONE_IMPULSE := 6.0     # Н·с — потолок импульса на одну кость (t_0078)
+const MAX_BONE_DV := 5.0          # м/с — потолок прироста скорости кости (t_0179)
+
+# Таблица реализма (лимиты суставов/массы/демпфинг) — единая с куклой-трупом.
+const RagdollCorpseScript = preload("res://Graphics/RagdollCorpse.gd")
 
 @export var doll_scene: PackedScene = preload("res://Scenes/ragdoll_dummy.tscn")
 ## Цвет куклы-трупа = цвет сущности (у манекенов красный, у ада — body_color).
@@ -64,15 +68,30 @@ func _activate_physical_bones(body: Node3D, sim: PhysicalBoneSimulator3D, amount
 		ap.stop()
 	for at in body.find_children("*", "AnimationTree", true, false):
 		at.active = false
-	sim.physical_bones_start_simulation()
-	sim.reset_physics_interpolation()
-	# Импульс ОГРАНИЧЕН: launch_impulse(MAX_HP) давал костям скорость в десятки
-	# м/с → солвер физики захлёбывался и кадр вставал (t_0078: зонд смерти
-	# висел >100 с). Труп должен падать, а не улетать.
-	var imp := launch_impulse(amount, hit_dir).limit_length(MAX_BONE_IMPULSE)
+	# Реализм ДО старта: лимиты суставов (Cone по анатомии), демпфинг, массы.
+	# Раньше здесь был PIN без лимитов, масса 1 у всех костей и damp=0 —
+	# тело складывалось «тряпкой» (t_0179).
+	var pbs: Array[PhysicalBone3D] = []
+	var total_mass := 0.0
 	for c in sim.get_children():
 		if c is PhysicalBone3D:
-			(c as PhysicalBone3D).apply_central_impulse(imp)
+			var pb := c as PhysicalBone3D
+			RagdollCorpseScript.apply_realism(pb, pb.bone_name, false)
+			pbs.append(pb)
+			total_mass += pb.mass
+	sim.physical_bones_start_simulation()
+	sim.reset_physics_interpolation()
+	# Импульс распределяется ПРОПОРЦИОНАЛЬНО массе (одинаковая скорость всего
+	# тела — суставы не рвутся), с потолком Δv на кость. Раньше один и тот же
+	# вектор давался каждой кости: лёгкие кисти улетали на 6 м/с, таз еле
+	# двигался — конечности складывались/выворачивались (t_0179, t_0078).
+	var imp := launch_impulse(amount, hit_dir)
+	if total_mass > 0.0 and imp.length_squared() > 0.0:
+		var dir := imp.normalized()
+		var j := imp.length()
+		for pb in pbs:
+			var bone_j := minf(j * pb.mass / total_mass, pb.mass * MAX_BONE_DV)
+			pb.apply_central_impulse(dir * bone_j)
 
 ## Путь манекенов: кукла-труп в current_scene на месте смерти.
 func _spawn_doll(body: Node3D, amount: int, hit_dir: Vector3) -> void:
@@ -205,8 +224,8 @@ func _build_physical_bones(skel: Skeleton3D) -> PhysicalBoneSimulator3D:
 		has_pb[parent] = true
 		sim.add_child(pb)
 		pb.bone_name = skel.get_bone_name(parent)
-		if skel.get_bone_parent(parent) != -1:
-			pb.joint_type = PhysicalBone3D.JOINT_TYPE_PIN
+		# JointType/лимиты/масса выставляются в _activate_physical_bones
+		# (apply_realism) — здесь только геометрия кости.
 	return sim
 
 func _create_physical_bone(skel: Skeleton3D, bone_id: int, child_id: int) -> PhysicalBone3D:
@@ -215,8 +234,11 @@ func _create_physical_bone(skel: Skeleton3D, bone_id: int, child_id: int) -> Phy
 	if half_height < 0.001:
 		return null
 	var capsule := CapsuleShape3D.new()
-	capsule.height = half_height * 2.0
-	capsule.radius = half_height * 0.2
+	# Капсула чуть короче кости и радиус ограничен: соседние шейпы в покое
+	# не должны пересекаться, иначе солвер расталкивает их взрывом в первый
+	# кадр (t_0179). Слои 0/1 — кости сталкиваются только с миром.
+	capsule.height = half_height * 2.0 * 0.88
+	capsule.radius = minf(half_height * 0.2, 0.09)
 	var cs := CollisionShape3D.new()
 	cs.name = "CollisionShape3D"
 	cs.shape = capsule
@@ -233,6 +255,9 @@ func _create_physical_bone(skel: Skeleton3D, bone_id: int, child_id: int) -> Phy
 	joint_t.origin = Vector3(0, 0, half_height)
 	var pb := PhysicalBone3D.new()
 	pb.name = "PhysicalBone_" + skel.get_bone_name(bone_id)
+	pb.mass = RagdollCorpseScript.mass_for(skel.get_bone_name(bone_id))
+	pb.collision_layer = 0
+	pb.collision_mask = 1
 	pb.add_child(cs)
 	pb.body_offset = body_t
 	pb.joint_offset = joint_t

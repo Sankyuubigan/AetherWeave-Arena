@@ -12,7 +12,96 @@ const AnimatedDecalComponent = preload("res://Graphics/AnimatedDecalComponent.gd
 const DecalFrames = preload("res://Graphics/DecalFrames.gd")
 
 const IMPULSE_BONE := "PB_Chest"
-const CHARGE_SHARE := 0.35  # доля импульса, добиваемая в грудь сверх залёта
+const CHARGE_SHARE := 0.25  # доля импульса, добиваемая в грудь сверх залёта
+
+## Реализм рэгдолла (t_0179): лимиты суставов по анатомии, массы, демпфинг.
+## Единая таблица для куклы (Corpse) и скелетного пути (RagdollComponent).
+## Дефолты PhysicalBone3D: swing=45/twist=180 у ВСЕХ суставов и damp=0 —
+## именно это давало «тряпку»: конечности скручивались на 180° без затухания.
+const LINEAR_DAMP := 0.05
+const ANGULAR_DAMP := 0.2
+const BONE_FRICTION := 0.7
+
+# Категория сустава кости по её имени (префиксы срезаются, регистр — вниз).
+static func category_for(bone_name: String) -> String:
+	var n := bone_name.to_lower()
+	for p in ["pb_", "physicalbone_", "mixamorig1_", "mixamorig_"]:
+		if n.begins_with(p):
+			n = n.substr(p.length())
+	if n.contains("forearm"):
+		return "elbow"
+	if n.contains("calf") or n.contains("shin") or n.contains("lowerleg"):
+		return "knee"
+	if n.contains("neck") or n.contains("head"):
+		return "neck"
+	if n.contains("clavicle") or n.contains("shoulder"):
+		return "shoulder"
+	if n.contains("upperarm") or n.contains("arm"):
+		return "upperarm"
+	if n.contains("hand") or n.contains("wrist"):
+		return "wrist"
+	if n.contains("thigh") or n.contains("upperleg"):
+		return "hip"
+	if n.contains("foot") or n.contains("toe") or n.contains("ankle"):
+		return "ankle"
+	if n.contains("spine") or n.contains("chest") or n.contains("pelvis") or n.contains("hips"):
+		return "spine"
+	return "default"
+
+# Лимиты Cone-сустава: [swing_span, twist_span] в градусах.
+static func cone_limits_for(category: String) -> Vector2:
+	match category:
+		"spine": return Vector2(18.0, 10.0)
+		"neck": return Vector2(32.0, 38.0)
+		"shoulder": return Vector2(40.0, 25.0)
+		"upperarm": return Vector2(60.0, 35.0)
+		"elbow": return Vector2(55.0, 12.0)
+		"wrist": return Vector2(35.0, 20.0)
+		"hip": return Vector2(65.0, 30.0)
+		"knee": return Vector2(50.0, 10.0)
+		"ankle": return Vector2(35.0, 15.0)
+		_: return Vector2(40.0, 20.0)
+
+# Масса кости по категории (кг, пропорции тела ~70 кг).
+static func mass_for(bone_name: String) -> float:
+	match category_for(bone_name):
+		"spine": return 9.0
+		"neck": return 4.5
+		"upperarm": return 2.5
+		"elbow": return 1.8
+		"wrist": return 0.6
+		"hip": return 7.0
+		"knee": return 3.5
+		"ankle": return 1.2
+		"shoulder": return 2.0
+		_: return 2.0
+
+## Применяет реализм к одной кости: демпфинг, трение и лимиты её сустава
+## (сустав кости — с родительской костью). use_hinge=true — только для куклы
+## с известными осями костей: локти/колени становятся HINGE с односторонними
+## пределами (сгибание разрешено, переразгибание почти запрещено). Для
+## скелетов скинов оси неизвестны — там Cone с симметричными лимитами.
+static func apply_realism(pb: PhysicalBone3D, bone_name: String, use_hinge: bool) -> void:
+	pb.linear_damp = LINEAR_DAMP
+	pb.angular_damp = ANGULAR_DAMP
+	pb.friction = BONE_FRICTION
+	pb.bounce = 0.0
+	var cat := category_for(bone_name)
+	if use_hinge and (cat == "elbow" or cat == "knee"):
+		pb.joint_type = PhysicalBone3D.JOINT_TYPE_HINGE
+		pb.set("joint_constraints/angular_limit_enabled", true)
+		pb.set("joint_constraints/angular_limit_lower", -8.0)
+		pb.set("joint_constraints/angular_limit_upper", 140.0 if cat == "elbow" else 125.0)
+	else:
+		pb.joint_type = PhysicalBone3D.JOINT_TYPE_CONE
+		var lim := cone_limits_for(cat)
+		pb.set("joint_constraints/swing_span", lim.x)
+		pb.set("joint_constraints/twist_span", lim.y)
+		# Дефолтный softness=0.8 делает лимиты «резиновыми»: под весом тела
+		# сустав уезжает далеко за swing_span (замер t_0179: стопа 104° при
+		# лимите 35°). Ужесточаем до почти жёсткого упора.
+		pb.set("joint_constraints/softness", 0.15)
+
 
 ## Задаётся спавнером ДО add_child (в _ready кости уже в физике).
 @export var initial_impulse: Vector3 = Vector3.ZERO
@@ -25,6 +114,11 @@ func _ready() -> void:
 	if sim == null:
 		queue_free()
 		return
+	# Реализм до старта симуляции: лимиты/демпфинг применяются и к уже
+	# сохранённой сцене куклы (в .tscn зашиты дефолтные twist=180).
+	for c in sim.get_children():
+		if c is PhysicalBone3D:
+			apply_realism(c, c.bone_name, true)
 	sim.physical_bones_start_simulation()
 	reset_physics_interpolation()
 	if not initial_impulse.is_zero_approx():
