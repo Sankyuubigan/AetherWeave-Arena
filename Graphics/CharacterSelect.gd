@@ -136,7 +136,10 @@ func _build() -> void:
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 24)
 	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 18)
+	# margin_top=38: верхняя безопасная зона под автолоад FpsCounter (лейбл в
+	# (12,8), высота ~26 → низ ~34). При 18 заголовок пересекался с FPS/PING
+	# даже без модалки (t_0178, 11-ответ; тест Generators/test_ui_fps_overlap.gd).
+	margin.add_theme_constant_override("margin_top", 38)
 	margin.add_theme_constant_override("margin_bottom", 18)
 	add_child(margin)
 
