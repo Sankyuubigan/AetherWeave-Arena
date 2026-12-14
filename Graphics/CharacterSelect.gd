@@ -32,7 +32,8 @@ var _create_box: VBoxContainer
 var _gallery_strip: PanelContainer
 var _gallery_skin := ""
 
-var _delete_dialog: Control
+## Диалог удаления — CanvasLayer (слой 101, выше FpsCounter): см. CharacterDeleteDialog.gd.
+var _delete_dialog: CanvasLayer
 
 var _preview: SubViewportContainer
 var _selected_id := ""
