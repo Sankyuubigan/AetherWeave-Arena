@@ -5,8 +5,8 @@
 #   3. launch.ps1 default branch passes no explicit scene (only -Arena may);
 #   4. Godot headless loads MainMenu.tscn from project.godot;
 #   5. exported ArenaGame.exe, if present, is not older than project.godot
-#      (absent export is a warning, not a failure: build/ is gitignored and
-#      never present in fleet worktrees, so requiring it blocks every submit).
+#      (absent export is a warning: build/ is gitignored, never in worktrees);
+#   6. every tracked .gd has its paired .gd.uid sidecar (and vice versa).
 # ASCII only: Windows PowerShell 5.1 reads BOM-less .ps1 as ANSI.
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
@@ -99,7 +99,7 @@ if (-not $SkipGodot) {
 
 # 5. The exported client must be rebuilt after the SSOT project file changed.
 #    Absent export (normal in worktrees: build/ is gitignored) is a warning,
-#    not a failure; freshness is enforced only when the exe exists.
+#    not a failure; freshness is enforced only when the exe exists (t_0177).
 if (-not $SkipExport) {
     $exported = Join-Path $Root 'build\windows\ArenaGame.exe'
     if (-not (Test-Path -LiteralPath $exported -PathType Leaf)) {
@@ -113,6 +113,41 @@ if (-not $SkipExport) {
         }
         Pass "exported ArenaGame.exe is not older than project.godot"
     }
+}
+
+# 6. Paired .gd.uid sidecars (answer 08, Q6): Godot writes X.gd.uid next
+# to every X.gd; the pair MUST be committed together. An orphan .uid (or a
+# .gd without its .uid) means a half-committed pair: git clean / a fresh
+# checkout would make Godot mint NEW uids and break uid:// references.
+$gitExe = (Get-Command git -ErrorAction SilentlyContinue).Source
+if ($gitExe) {
+    $trackedGd = @(& git -C $Root ls-files '*.gd')
+    $trackedUid = @(& git -C $Root ls-files '*.gd.uid')
+    $problems = New-Object System.Collections.Generic.List[string]
+    foreach ($gd in $trackedGd) {
+        if ($trackedUid -notcontains "$gd.uid") {
+            $problems.Add("missing sidecar: $gd.uid (commit it together with $gd)")
+        }
+    }
+    foreach ($uid in $trackedUid) {
+        $gd = $uid.Substring(0, $uid.Length - 4)
+        if ($trackedGd -notcontains $gd) {
+            $problems.Add("orphan sidecar: $uid has no tracked $gd")
+        }
+    }
+    # Untracked .uid sitting next to a tracked .gd is the same half-pair:
+    # it would vanish on clean and resurrect with a different uid.
+    $untrackedUid = @(& git -C $Root ls-files --others --exclude-standard '*.gd.uid')
+    foreach ($uid in $untrackedUid) {
+        $gd = $uid.Substring(0, $uid.Length - 4)
+        if ($trackedGd -contains $gd) {
+            $problems.Add("untracked sidecar: $uid (pair it with $gd in one commit)")
+        }
+    }
+    if ($problems.Count -gt 0) {
+        Fail ("unpaired .gd/.gd.uid sidecars:`n  " + ($problems -join "`n  "))
+    }
+    Pass "every tracked .gd has its paired .gd.uid sidecar."
 }
 
 Pass "default entry loads MainMenu; no project.binary; launcher has no default scene."

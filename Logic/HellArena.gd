@@ -27,6 +27,12 @@ const EliteBotEnemy = preload("res://Logic/Enemies/EliteBotEnemy.gd")
 var _noise: FastNoiseLite
 var _loading_layer: CanvasLayer
 var _loading_label: Label
+## t_0174 ФИКС B: watchdog оверлея загрузки. Если генерация не завершилась
+## за _gen_timeout_frames кадров (сбой шага убил корутину _generate_async),
+## оверлей снимается принудительно — иначе серый экран + перехват мыши
+## навсегда («зависание намертво»). var, не const: проба выставляет малое значение.
+var _gen_done := false
+var _gen_timeout_frames := 1800
 
 ## Детерминизм арены (SPEC §7.4): все случайности идут от одного arena_seed,
 ## чтобы сервер и клиенты построили ИДЕНТИЧНУЮ карту. 0 = одиночная игра,
@@ -52,6 +58,30 @@ func _ready():
 	# Генерация БЕЗ фриза (17.11.26: фриз → юзер долбил телепорт → петля
 	# регенераций; паттерн ProceduralArena: шаги по кадрам + оверлей стадии).
 	_generate_async()
+	_loading_watchdog()
+
+func _exit_tree() -> void:
+	_clear_loading()
+
+## t_0174 ФИКС B: идемпотентная очистка оверлея загрузки (любой путь выхода).
+func _clear_loading() -> void:
+	if _loading_layer != null:
+		_loading_layer.queue_free()
+		_loading_layer = null
+	_loading_label = null
+
+## t_0174 ФИКС B: если _generate_async умерла на сбое шага (нет try/finally
+## в GDScript), watchdog снимает оверлей по таймауту кадров.
+func _loading_watchdog() -> void:
+	var guard := 0
+	while not _gen_done and guard < _gen_timeout_frames:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+		guard += 1
+	if not _gen_done:
+		push_error("HellArena: генерация не завершилась за %d кадров — снимаю оверлей загрузки" % _gen_timeout_frames)
+		_clear_loading()
 
 ## Детерминированный RNG от arena_seed и канала. Один и тот же (seed, channel)
 ## даёт одинаковую последовательность на сервере и у всех клиентов.
@@ -82,8 +112,8 @@ func _generate_async() -> void:
 	add_child(profiler)
 
 	print("Runtime: Hell Arena generation complete!")
-	if _loading_layer != null:
-		_loading_layer.queue_free()
+	_gen_done = true
+	_clear_loading()
 
 ## Отдельный шаг для асинхронного бейка навмеша: _gen_step умеет ждать только
 ## синхронные Callable, а бейк отдаётся через колбэк сервера навигации.
@@ -358,6 +388,14 @@ func _add_player() -> void:
 	# В оффлайне is_server() == true, так что сингл работает как раньше.
 	if not NetRole.is_server():
 		return
+	# t_0174 ФИКС A: PlayerSpawner мог уже заспавнить локального игрока
+	# (гонка: _apply_roster удаляет builtin Player ДО того, как _add_player
+	# его создаст). Два локальных игрока = две камеры/контроллера = зависание.
+	for p in get_tree().get_nodes_in_group("net_spawned_players"):
+		if p is Node3D and is_ancestor_of(p):
+			_player_spawned = true
+			print("Runtime: HellArena _add_player пропущен — игрок уже заспавнен PlayerSpawner (%s)" % p.name)
+			return
 	var _t0 := Time.get_ticks_usec()
 	var player_scene: PackedScene = _res("res://Scenes/player.tscn") as PackedScene
 	if player_scene == null:

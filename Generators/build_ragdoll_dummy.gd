@@ -4,7 +4,9 @@ extends SceneTree
 ##   RagdollDummy (Node3D, RagdollCorpse.gd)
 ##   └ Skeleton3D — 13 костей (rest = поза стоя, Т-руки)
 ##     └ PhysicalBoneSimulator3D — 13 × PhysicalBone3D
-##       joint_type = 2 (ConeTwist) на дочерних костях — отдельные Joint3D не нужны.
+##   joint_type = Cone (2) / Hinge (3) на локтях и коленях — лимиты по анатомии
+##   из RagdollCorpse.apply_realism (t_0179; раньше дефолтные swing=45/twist=180
+##   у всех суставов давали «тряпку»).
 ##   Конечности — капсулы детьми PB (без скиннинга: PB ведёт кость, меш едет с ней).
 ## Слои PB: layer 0 / mask 1 (мир); масса тела ~48.5 кг.
 ## Запуск: engine --headless -s res://Generators/build_ragdoll_dummy.gd
@@ -26,6 +28,7 @@ const BONES := [
 	["FootR", "CalfR", Vector3(0.11, 0.13, 0), 0.05, 0.20, Vector3(0, -0.06, 0.06), 1.5, Vector3(-90, 0, 0)],
 ]
 const JOINT_TYPE_CONE_TWIST := 2
+const CorpseScript = preload("res://Graphics/RagdollCorpse.gd")
 
 func _init() -> void:
 	var root := Node3D.new()
@@ -70,7 +73,12 @@ func _init() -> void:
 		pb.collision_layer = 0
 		pb.collision_mask = PhysicsLayers.WORLD
 		pb.friction = 0.7
+		# Лимиты/демпфинг по анатомии (t_0179) — запекаем в сцену; Corpse._ready
+		# применяет то же повторно, поэтому старая сцена без перегенерации тоже
+		# получает реализм.
 		pb.transform = Transform3D(basis, pivot)
+		if parent_name != "":
+			CorpseScript.apply_realism(pb, b_name, true)
 		sim.add_child(pb)
 
 		var cs := CollisionShape3D.new()
