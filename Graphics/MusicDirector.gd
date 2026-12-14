@@ -85,6 +85,13 @@ func _process(delta):
         var track := load(TRACKS[sname])
         if track != null:
             _switch_bg(track)
+    elif sname != "" and sname != _map:
+        # Сцена без карты (главное меню, выбор персонажа и т.п.): фон и боевой
+        # луп обязаны замолчать — раньше ветки «нет трека» не было, и музыка
+        # карты продолжала играть в меню (автолоад переживает смену сцены).
+        # Пустое имя (current_scene == null посреди change_scene) не трогаем.
+        _map = sname
+        stop_music()
     if _combat_pending:
         _try_start_combat(delta)
     if _combat_left > 0.0:
@@ -193,6 +200,21 @@ func _switch_bg(stream: AudioStream) -> void:
         bg.volume_db = -40.0
         bg.play()
         _fade(bg, BG_DB, FADE_IN)
+
+## Полная остановка музыки (выход со сцены карты в меню): гасим фон,
+## боевой луп и затухающие плееры от прошлых _switch_bg, сбрасываем
+## боевое состояние. Шина Music и громкости не трогаем (AudioManager).
+## Повторный вход на карту подхватит _process: _map уже не равен имени карты.
+func stop_music() -> void:
+    _event("music_stop:" + _map)
+    _combat_pending = false
+    _combat_left = 0.0
+    if _combat_tween:
+        _combat_tween.kill()
+        _combat_tween = null
+    for child in get_children():
+        if child is AudioStreamPlayer:
+            (child as AudioStreamPlayer).stop()
 
 func _fade(p: AudioStreamPlayer, to_db: float, dur: float) -> Tween:
     var tw := create_tween()
