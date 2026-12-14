@@ -47,7 +47,8 @@ foreach ($test in $tests) {
     # PS 5.1 turns native stderr lines into NativeCommandError under
     # $ErrorActionPreference=Stop; run via cmd so Godot warnings stay text
     # and only the real exit code decides.
-    $logFile = Join-Path $env:TEMP "verify_functional_last.log"
+    # Ответ 12 (A12): лог по PID — параллельные verify прогонов не затирают друг друга.
+    $logFile = Join-Path $env:TEMP ("verify_functional_{0}.log" -f $PID)
     Push-Location $Root
     try {
         & cmd.exe /c "`"$GodotExe`" --headless --script `"res://$test`" > `"$logFile`" 2>&1"
