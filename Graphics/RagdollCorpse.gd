@@ -28,9 +28,11 @@ static func category_for(bone_name: String) -> String:
 	for p in ["pb_", "physicalbone_", "mixamorig1_", "mixamorig_"]:
 		if n.begins_with(p):
 			n = n.substr(p.length())
-	if n.contains("forearm"):
+	if n.contains("forearm") or n.contains("lowerarm"):
 		return "elbow"
-	if n.contains("calf") or n.contains("shin") or n.contains("lowerleg"):
+	if n.contains("thigh") or n.contains("upperleg") or n.contains("upleg"):
+		return "hip"
+	if n.contains("calf") or n.contains("shin") or n.contains("lowerleg") or (n.contains("leg") and not n.contains("upleg")):
 		return "knee"
 	if n.contains("neck") or n.contains("head"):
 		return "neck"
@@ -97,11 +99,17 @@ static func mass_for(bone_name: String) -> float:
 ## с известными осями костей: локти/колени становятся HINGE с односторонними
 ## пределами (сгибание разрешено, переразгибание почти запрещено). Для
 ## скелетов скинов оси неизвестны — там Cone с симметричными лимитами.
-static func apply_realism(pb: PhysicalBone3D, bone_name: String, use_hinge: bool) -> void:
+static func apply_realism(pb: PhysicalBone3D, bone_name: String, use_hinge: bool, is_root: bool = false) -> void:
 	pb.linear_damp = LINEAR_DAMP
 	pb.angular_damp = ANGULAR_DAMP
 	pb.friction = BONE_FRICTION
 	pb.bounce = 0.0
+	# Корневая кость (нет родительской кости с физ-телом): сустава нет вообще.
+	# CONE/HINGE на корне не к чему крепить, а лимиты только мешают телу лечь
+	# естественно (t_0179 перезапуск, директива п.2).
+	if is_root:
+		pb.joint_type = PhysicalBone3D.JOINT_TYPE_NONE
+		return
 	var cat := category_for(bone_name)
 	if use_hinge and (cat == "elbow" or cat == "knee"):
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_HINGE
@@ -165,9 +173,23 @@ func _enter_tree() -> void:
 			skel.set_bone_pose(bone, parent_global.affine_inverse() * desired[bone])
 	# Реализм до старта симуляции: лимиты/демпфинг применяются и к уже
 	# сохранённой сцене куклы (в .tscn зашиты дефолтные twist=180).
+	# Корневая кость (нет родительской кости с физ-телом) — без сустава.
+	var doll_bones := {}
 	for c in sim.get_children():
 		if c is PhysicalBone3D:
-			apply_realism(c, c.bone_name, true)
+			doll_bones[c.bone_name] = true
+	for c in sim.get_children():
+		if c is PhysicalBone3D:
+			var pb_bone := skel.find_bone(c.bone_name) if skel else -1
+			var is_root := true
+			if skel and pb_bone != -1:
+				var p := skel.get_bone_parent(pb_bone)
+				while p != -1:
+					if doll_bones.has(skel.get_bone_name(p)):
+						is_root = false
+						break
+					p = skel.get_bone_parent(p)
+			apply_realism(c, c.bone_name, true, is_root)
 
 func _ready() -> void:
 	var sim := _find_simulator(self)

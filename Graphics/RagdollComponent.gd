@@ -22,6 +22,54 @@ const MAX_BONE_DV := 5.0          # м/с — потолок прироста с
 # Таблица реализма (лимиты суставов/массы/демпфинг) — единая с куклой-трупом.
 const RagdollCorpseScript = preload("res://Graphics/RagdollCorpse.gd")
 
+## WHITELIST рэгдолла (t_0179 перезапуск): физ-тела ТОЛЬКО для 15 основных
+## костей. Пальцы/twist/ball/микрокости физики НЕ получают — на реальном скине
+## (65 костей) получалось 52 пересекающиеся капсулы, солвер взрывался в первый
+## кадр: «внутренности колбасит, потрошится на атомы» (жалоба владельца).
+## Ключ — канонический слот, значения — нормализованные имена двух ригов:
+## UE (pelvis/spine_03/Head/...) и mixamo (Hips/Spine2/Head/...).
+const RAGDOLL_SLOTS := {
+	"pelvis": ["pelvis", "hips"],
+	"chest": ["spine_03", "spine3", "spine2", "chest", "spine_02", "spine1"],
+	"head": ["head"],
+	"clavicle_l": ["clavicle_l", "leftshoulder", "shoulder_l"],
+	"clavicle_r": ["clavicle_r", "rightshoulder", "shoulder_r"],
+	"upperarm_l": ["upperarm_l", "leftarm", "arm_l"],
+	"upperarm_r": ["upperarm_r", "rightarm", "arm_r"],
+	"lowerarm_l": ["lowerarm_l", "leftforearm", "forearm_l"],
+	"lowerarm_r": ["lowerarm_r", "rightforearm", "forearm_r"],
+	"thigh_l": ["thigh_l", "leftupleg", "upleg_l"],
+	"thigh_r": ["thigh_r", "rightupleg", "upleg_r"],
+	"calf_l": ["calf_l", "leftleg", "leg_l"],
+	"calf_r": ["calf_r", "rightleg", "leg_r"],
+	"foot_l": ["foot_l", "leftfoot"],
+	"foot_r": ["foot_r", "rightfoot"],
+}
+## Радиус капсулы по слоту (м) — анатомический, НЕ «доля длины»: при доле
+## голова/стопы получали радиус 1–2 см и проваливались сквозь пол.
+const SLOT_RADIUS := {
+	"pelvis": 0.10, "chest": 0.11, "head": 0.09,
+	"clavicle_l": 0.05, "clavicle_r": 0.05,
+	"upperarm_l": 0.055, "upperarm_r": 0.055,
+	"lowerarm_l": 0.045, "lowerarm_r": 0.045,
+	"thigh_l": 0.075, "thigh_r": 0.075,
+	"calf_l": 0.06, "calf_r": 0.06,
+	"foot_l": 0.05, "foot_r": 0.05,
+}
+## Масса по слоту (кг): таз/грудь тяжелее конечностей — тело ложится, а не
+## встаёт на голову. Сумма ~56 кг.
+const SLOT_MASS := {
+	"pelvis": 9.0, "chest": 9.0, "head": 4.5,
+	"clavicle_l": 2.0, "clavicle_r": 2.0,
+	"upperarm_l": 2.5, "upperarm_r": 2.5,
+	"lowerarm_l": 1.8, "lowerarm_r": 1.8,
+	"thigh_l": 7.0, "thigh_r": 7.0,
+	"calf_l": 3.5, "calf_r": 3.5,
+	"foot_l": 1.2, "foot_r": 1.2,
+}
+const MIN_BONE_LEN := 0.06   # короче — микрокость, физики не даём
+const LEAF_CAPSULE_LEN := 0.16  # лист без детей (голова): длина капсулы
+
 @export var doll_scene: PackedScene = preload("res://Scenes/ragdoll_dummy.tscn")
 ## Цвет куклы-трупа = цвет сущности (у манекенов красный, у ада — body_color).
 @export var tint := Color(1.0, 0.0, 0.0)
@@ -73,10 +121,29 @@ func _activate_physical_bones(body: Node3D, sim: PhysicalBoneSimulator3D, amount
 	# тело складывалось «тряпкой» (t_0179).
 	var pbs: Array[PhysicalBone3D] = []
 	var total_mass := 0.0
+	var pb_bones := {}
+	for c in sim.get_children():
+		if c is PhysicalBone3D:
+			pb_bones[(c as PhysicalBone3D).bone_name] = true
+	var skel := _find_skeleton(body)
+	if skel != null:
+		var s := skel.global_transform.basis.get_scale()
+		if absf(s.x - 1.0) > 0.001 or absf(s.y - 1.0) > 0.001 or absf(s.z - 1.0) > 0.001:
+			push_warning("[Ragdoll] масштаб Skeleton3D != 1.0: %s — капсулы/массы в локальном масштабе" % str(s))
 	for c in sim.get_children():
 		if c is PhysicalBone3D:
 			var pb := c as PhysicalBone3D
-			RagdollCorpseScript.apply_realism(pb, pb.bone_name, false)
+			# Корень = нет предка-кости с физ-телом: сустав ему не нужен (п.2).
+			var is_root := true
+			if skel != null:
+				var b := skel.find_bone(pb.bone_name)
+				var p := skel.get_bone_parent(b) if b >= 0 else -1
+				while p >= 0:
+					if pb_bones.has(skel.get_bone_name(p)):
+						is_root = false
+						break
+					p = skel.get_bone_parent(p)
+			RagdollCorpseScript.apply_realism(pb, pb.bone_name, false, is_root)
 			pbs.append(pb)
 			total_mass += pb.mass
 	sim.physical_bones_start_simulation()
@@ -196,10 +263,47 @@ func _find_skeleton(node: Node) -> Skeleton3D:
 			return f
 	return null
 
-## Построить физический скелет из rest-позы (алгоритм редактора Godot:
-## Skeleton3DEditor::create_physical_skeleton). Кость родителя получает
-## капсулу от своего origin до origin ребёнка; кости без детей (кончики
-## пальцев, HeadTop_End) физики не получают.
+## Нормализация имени кости: снимаем префиксы ригов (mixamo/UE/экспортёры).
+static func _norm_bone_name(raw: String) -> String:
+	var n := raw.to_lower()
+	for p in ["mixamorig1_", "mixamorig_", "physicalbone_", "pb_"]:
+		if n.begins_with(p):
+			n = n.substr(p.length())
+	return n
+
+## Слот → bone_id по приоритету имён (первое совпадение в списке слота).
+static func _slot_bone_ids(skel: Skeleton3D) -> Dictionary:
+	var out := {}
+	for slot in RAGDOLL_SLOTS:
+		for want in RAGDOLL_SLOTS[slot]:
+			var found := -1
+			for i in skel.get_bone_count():
+				if _norm_bone_name(skel.get_bone_name(i)) == want:
+					found = i
+					break
+			if found >= 0:
+				out[slot] = found
+				break
+	return out
+
+## Ближайший потомок кости (BFS по дереву); only_whitelist — только из набора.
+static func _nearest_descendant(skel: Skeleton3D, bone_id: int, whitelist: Dictionary) -> int:
+	var queue: Array[int] = []
+	for c in skel.get_bone_children(bone_id):
+		queue.append(c)
+	while not queue.is_empty():
+		var b: int = queue.pop_front()
+		if whitelist.is_empty() or whitelist.has(b):
+			return b
+		for c in skel.get_bone_children(b):
+			queue.append(c)
+	return -1
+
+## Построить физический скелет из rest-позы. WHITELIST (t_0179 перезапуск):
+## физ-тела только для 15 основных костей (RAGDOLL_SLOTS). Капсула кости идёт
+## от её origin до origin ближайшего whitelist-потомка (пропущенные spine_01/02,
+## neck не оставляют дыр в торсе); лист без потомков — короткая капсула.
+## Корневая кость (нет whitelist-предка) получает joint_type=NONE в apply_realism.
 func _build_physical_bones(skel: Skeleton3D) -> PhysicalBoneSimulator3D:
 	var sim := PhysicalBoneSimulator3D.new()
 	sim.name = "RagdollSimulator"
@@ -207,38 +311,55 @@ func _build_physical_bones(skel: Skeleton3D) -> PhysicalBoneSimulator3D:
 	var count := skel.get_bone_count()
 	var relative_rest: Array[Transform3D] = []
 	relative_rest.resize(count)
-	var has_pb: Array[bool] = []
-	has_pb.resize(count)
-	has_pb.fill(false)
 	for bone_id in count:
 		var parent := skel.get_bone_parent(bone_id)
 		if parent < 0:
 			relative_rest[bone_id] = skel.get_bone_rest(bone_id)
-			continue
-		relative_rest[bone_id] = relative_rest[parent] * skel.get_bone_rest(bone_id)
-		if has_pb[parent]:
-			continue
-		var pb := _create_physical_bone(skel, parent, bone_id)
+		else:
+			relative_rest[bone_id] = relative_rest[parent] * skel.get_bone_rest(bone_id)
+	var slots := _slot_bone_ids(skel)
+	var whitelist := {}
+	for slot in slots:
+		whitelist[slots[slot]] = slot
+	var built: Array[String] = []
+	for slot in slots:
+		var bone_id: int = slots[slot]
+		var pb := _create_physical_bone(skel, bone_id, slot, relative_rest, whitelist)
 		if pb == null:
 			continue
-		has_pb[parent] = true
 		sim.add_child(pb)
-		pb.bone_name = skel.get_bone_name(parent)
+		pb.bone_name = skel.get_bone_name(bone_id)
+		built.append("%s(%s)" % [skel.get_bone_name(bone_id), slot])
 		# JointType/лимиты/масса выставляются в _activate_physical_bones
 		# (apply_realism) — здесь только геометрия кости.
+	print("[Ragdoll] физ-тела: %d костей из %d в скелете: %s" % [built.size(), count, str(built)])
 	return sim
 
-func _create_physical_bone(skel: Skeleton3D, bone_id: int, child_id: int) -> PhysicalBone3D:
-	var child_rest := skel.get_bone_rest(child_id)
-	var half_height := child_rest.origin.length() * 0.5
-	if half_height < 0.001:
-		return null
+func _create_physical_bone(skel: Skeleton3D, bone_id: int, slot: String,
+		relative_rest: Array[Transform3D], whitelist: Dictionary) -> PhysicalBone3D:
+	# Направление и длина капсулы: до ближайшего whitelist-потомка, иначе до
+	# любого потомка, иначе (лист) — вдоль собственного rest-смещения кости.
+	var dir_local := Vector3.ZERO
+	var length := 0.0
+	var next_id := _nearest_descendant(skel, bone_id, whitelist)
+	if next_id < 0:
+		next_id = _nearest_descendant(skel, bone_id, {})
+	if next_id >= 0:
+		var off := relative_rest[bone_id].basis.inverse() * (
+			relative_rest[next_id].origin - relative_rest[bone_id].origin)
+		if off.length() >= MIN_BONE_LEN:
+			dir_local = off
+			length = off.length()
+	if length <= 0.0:
+		var own := skel.get_bone_rest(bone_id).origin
+		dir_local = own.normalized() if own.length() > 0.001 else Vector3(0, 1, 0)
+		length = LEAF_CAPSULE_LEN
+	var radius: float = SLOT_RADIUS.get(slot, 0.06)
+	var height := maxf(length, 2.0 * radius + 0.02)
+	var half_height := height * 0.5
 	var capsule := CapsuleShape3D.new()
-	# Капсула чуть короче кости и радиус ограничен: соседние шейпы в покое
-	# не должны пересекаться, иначе солвер расталкивает их взрывом в первый
-	# кадр (t_0179). Слои 0/1 — кости сталкиваются только с миром.
-	capsule.height = half_height * 2.0 * 0.88
-	capsule.radius = minf(half_height * 0.2, 0.09)
+	capsule.height = height
+	capsule.radius = radius
 	var cs := CollisionShape3D.new()
 	cs.name = "CollisionShape3D"
 	cs.shape = capsule
@@ -246,16 +367,16 @@ func _create_physical_bone(skel: Skeleton3D, bone_id: int, child_id: int) -> Phy
 	cs.transform = Transform3D(
 		Basis(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0)), Vector3.ZERO)
 	var up := Vector3(0, 1, 0)
-	if absf(up.cross(child_rest.origin).length()) < 0.001:
+	if absf(up.cross(dir_local).length()) < 0.001:
 		up = Vector3(0, 0, 1)
 	var body_t := Transform3D()
-	body_t.basis = Basis.looking_at(child_rest.origin, up)
+	body_t.basis = Basis.looking_at(dir_local, up)
 	body_t.origin = body_t.basis * Vector3(0, 0, -half_height)
 	var joint_t := Transform3D()
 	joint_t.origin = Vector3(0, 0, half_height)
 	var pb := PhysicalBone3D.new()
 	pb.name = "PhysicalBone_" + skel.get_bone_name(bone_id)
-	pb.mass = RagdollCorpseScript.mass_for(skel.get_bone_name(bone_id))
+	pb.mass = SLOT_MASS.get(slot, 2.0)
 	pb.collision_layer = 0
 	pb.collision_mask = 1
 	pb.add_child(cs)
