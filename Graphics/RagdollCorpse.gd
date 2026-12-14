@@ -12,13 +12,162 @@ const AnimatedDecalComponent = preload("res://Graphics/AnimatedDecalComponent.gd
 const DecalFrames = preload("res://Graphics/DecalFrames.gd")
 
 const IMPULSE_BONE := "PB_Chest"
-const CHARGE_SHARE := 0.35  # доля импульса, добиваемая в грудь сверх залёта
+const CHARGE_SHARE := 0.25  # доля импульса, добиваемая в грудь сверх залёта
+
+## Реализм рэгдолла (t_0179): лимиты суставов по анатомии, массы, демпфинг.
+## Единая таблица для куклы (Corpse) и скелетного пути (RagdollComponent).
+## Дефолты PhysicalBone3D: swing=45/twist=180 у ВСЕХ суставов и damp=0 —
+## именно это давало «тряпку»: конечности скручивались на 180° без затухания.
+const LINEAR_DAMP := 0.05
+const ANGULAR_DAMP := 0.2
+const BONE_FRICTION := 0.7
+
+# Категория сустава кости по её имени (префиксы срезаются, регистр — вниз).
+static func category_for(bone_name: String) -> String:
+	var n := bone_name.to_lower()
+	for p in ["pb_", "physicalbone_", "mixamorig1_", "mixamorig_"]:
+		if n.begins_with(p):
+			n = n.substr(p.length())
+	if n.contains("forearm"):
+		return "elbow"
+	if n.contains("calf") or n.contains("shin") or n.contains("lowerleg"):
+		return "knee"
+	if n.contains("neck") or n.contains("head"):
+		return "neck"
+	if n.contains("clavicle") or n.contains("shoulder"):
+		return "shoulder"
+	if n.contains("upperarm") or n.contains("arm"):
+		return "upperarm"
+	if n.contains("hand") or n.contains("wrist"):
+		return "wrist"
+	if n.contains("thigh") or n.contains("upperleg"):
+		return "hip"
+	if n.contains("foot") or n.contains("toe") or n.contains("ankle"):
+		return "ankle"
+	if n.contains("spine") or n.contains("chest") or n.contains("pelvis") or n.contains("hips"):
+		return "spine"
+	return "default"
+
+# Лимиты Cone-сустава: [swing_span, twist_span] в градусах.
+static func cone_limits_for(category: String) -> Vector2:
+	match category:
+		"spine": return Vector2(18.0, 10.0)
+		"neck": return Vector2(32.0, 38.0)
+		"shoulder": return Vector2(40.0, 25.0)
+		"upperarm": return Vector2(60.0, 35.0)
+		"elbow": return Vector2(55.0, 12.0)
+		"wrist": return Vector2(35.0, 20.0)
+		"hip": return Vector2(65.0, 30.0)
+		"knee": return Vector2(50.0, 10.0)
+		"ankle": return Vector2(35.0, 15.0)
+		_: return Vector2(40.0, 20.0)
+
+# Анатомическая ось HINGE-сустава в пространстве скелета (кукла: лицо +Z,
+# ноги вдоль -Y, руки в T-позе). HINGE Godot вращается вокруг ЛОКАЛЬНОЙ Z
+# оси джойнта (joint_transf = global * joint_offset), поэтому базис ниже
+# ставит локальную Z на ось вращения: колено — мировая X (голень назад =
+# сгибание), локоть L — +Y, локоть R — -Y (предплечье вперёд = сгибание).
+# Без этого joint_offset=identity и «колено» гнулось ВБОК (замер t_0179:
+# колени 87-94° вбок при лимите [-8..125] не в той плоскости).
+static func _hinge_axis_basis(cat: String, bone_name: String) -> Basis:
+	if cat == "knee":
+		return Basis(Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0))
+	if cat == "elbow":
+		if bone_name.to_lower().contains("r") and not bone_name.to_lower().contains("l"):
+			return Basis(Vector3(0, 0, 1), Vector3(-1, 0, 0), Vector3(0, -1, 0))
+		return Basis(Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0))
+	return Basis.IDENTITY
+
+# Масса кости по категории (кг, пропорции тела ~70 кг).
+static func mass_for(bone_name: String) -> float:
+	match category_for(bone_name):
+		"spine": return 9.0
+		"neck": return 4.5
+		"upperarm": return 2.5
+		"elbow": return 1.8
+		"wrist": return 0.6
+		"hip": return 7.0
+		"knee": return 3.5
+		"ankle": return 1.2
+		"shoulder": return 2.0
+		_: return 2.0
+
+## Применяет реализм к одной кости: демпфинг, трение и лимиты её сустава
+## (сустав кости — с родительской костью). use_hinge=true — только для куклы
+## с известными осями костей: локти/колени становятся HINGE с односторонними
+## пределами (сгибание разрешено, переразгибание почти запрещено). Для
+## скелетов скинов оси неизвестны — там Cone с симметричными лимитами.
+static func apply_realism(pb: PhysicalBone3D, bone_name: String, use_hinge: bool) -> void:
+	pb.linear_damp = LINEAR_DAMP
+	pb.angular_damp = ANGULAR_DAMP
+	pb.friction = BONE_FRICTION
+	pb.bounce = 0.0
+	var cat := category_for(bone_name)
+	if use_hinge and (cat == "elbow" or cat == "knee"):
+		pb.joint_type = PhysicalBone3D.JOINT_TYPE_HINGE
+		pb.set("joint_constraints/angular_limit_enabled", true)
+		pb.set("joint_constraints/angular_limit_lower", -8.0)
+		pb.set("joint_constraints/angular_limit_upper", 140.0 if cat == "elbow" else 125.0)
+		# Ось вращения HINGE — локальная Z джойнта: joint_offset переводит её
+		# в анатомическую ось кости (см. _hinge_axis_basis). pb.transform здесь —
+		# поза кости в сцене (до ENTER_TREE ребёнка), сустав создастся позже
+		# уже с этим offset.
+		var desired_axis := _hinge_axis_basis(cat, bone_name)
+		var local_basis := pb.transform.basis.inverse() * desired_axis
+		pb.joint_offset = Transform3D(local_basis, Vector3.ZERO)
+	else:
+		pb.joint_type = PhysicalBone3D.JOINT_TYPE_CONE
+		var lim := cone_limits_for(cat)
+		pb.set("joint_constraints/swing_span", lim.x)
+		pb.set("joint_constraints/twist_span", lim.y)
+		# Дефолтный softness=0.8 делает лимиты «резиновыми»: под весом тела
+		# сустав уезжает далеко за swing_span (замер t_0179: стопа 104° при
+		# лимите 35°). Ужесточаем до почти жёсткого упора.
+		pb.set("joint_constraints/softness", 0.15)
+
 
 ## Задаётся спавнером ДО add_child (в _ready кости уже в физике).
 @export var initial_impulse: Vector3 = Vector3.ZERO
 ## Сколько труп лежит до утопления; утопление — стандартный дешёвый уход.
 @export var lifetime := 12.0
 @export var sink_time := 1.5
+
+## Подготовка ДО входа детей в дерево: PhysicalBone3D::_notification(ENTER_TREE)
+## сам запускает симуляцию (pb.cpp:759) и ставит тела через
+## reset_to_rest_position() — это происходит РАНЬШЕ _ready трупа. Поэтому
+## раскладку и лимиты готовим в _enter_tree (родитель входит в дерево раньше
+## детей), иначе все 13 тел встают в origin скелета («клубок»).
+func _enter_tree() -> void:
+	var sim := _find_simulator(self)
+	if sim == null:
+		return
+	# ПЕРВОПРИЧИНА «тряпки» (t_0179): в сцене куклы bone_rest записаны
+	# АБСОЛЮТНЫМИ позициями (как локальные), а позы костей вообще identity.
+	# reset_to_rest_position() ставит тело в
+	# skeleton_global * get_bone_global_pose(bone) * body_offset — при identity
+	# позе ВСЕ 13 тел оказываются в одной точке origin скелета: рэгдолл был
+	# кучей капсул в одной точке, а не скелетом. bone_rest в ассете — это и
+	# есть абсолютная раскладка костей, ставим позы по ней (локальная поза =
+	# parent_global^-1 * желаемый_global).
+	var skel := _find_skeleton(self)
+	if skel:
+		var desired := {}
+		for c in sim.get_children():
+			if c is PhysicalBone3D:
+				var bone := skel.find_bone(c.bone_name)
+				if bone != -1:
+					desired[bone] = skel.get_bone_rest(bone)
+		for bone in desired:
+			var parent := skel.get_bone_parent(bone)
+			var parent_global := Transform3D.IDENTITY
+			if parent != -1 and desired.has(parent):
+				parent_global = desired[parent]
+			skel.set_bone_pose(bone, parent_global.affine_inverse() * desired[bone])
+	# Реализм до старта симуляции: лимиты/демпфинг применяются и к уже
+	# сохранённой сцене куклы (в .tscn зашиты дефолтные twist=180).
+	for c in sim.get_children():
+		if c is PhysicalBone3D:
+			apply_realism(c, c.bone_name, true)
 
 func _ready() -> void:
 	var sim := _find_simulator(self)
@@ -64,6 +213,15 @@ func set_tint(color: Color) -> void:
 		if m is BaseMaterial3D:
 			(m as BaseMaterial3D).albedo_color = color
 			mi.material_override = m
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node
+	for c in node.get_children():
+		var f := _find_skeleton(c)
+		if f:
+			return f
+	return null
 
 func _find_simulator(node: Node) -> PhysicalBoneSimulator3D:
 	if node is PhysicalBoneSimulator3D:
