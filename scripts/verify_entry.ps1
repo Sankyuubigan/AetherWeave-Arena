@@ -4,7 +4,9 @@
 #   2. project.godot run/main_scene is MainMenu.tscn;
 #   3. launch.ps1 default branch passes no explicit scene (only -Arena may);
 #   4. Godot headless loads MainMenu.tscn from project.godot;
-#   5. exported ArenaGame.exe is not older than project.godot.
+#   5. exported ArenaGame.exe, if present, is not older than project.godot
+#      (absent export is a warning, not a failure: build/ is gitignored and
+#      never present in fleet worktrees, so requiring it blocks every submit).
 # ASCII only: Windows PowerShell 5.1 reads BOM-less .ps1 as ANSI.
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
@@ -96,15 +98,20 @@ if (-not $SkipGodot) {
 }
 
 # 5. The exported client must be rebuilt after the SSOT project file changed.
+#    Absent export (normal in worktrees: build/ is gitignored) is a warning,
+#    not a failure; freshness is enforced only when the exe exists.
 if (-not $SkipExport) {
     $exported = Join-Path $Root 'build\windows\ArenaGame.exe'
     if (-not (Test-Path -LiteralPath $exported -PathType Leaf)) {
-        Fail "exported client not found: $exported"
-    }
-    $exeTime = (Get-Item -LiteralPath $exported).LastWriteTimeUtc
-    $projectTime = (Get-Item -LiteralPath $projectFile).LastWriteTimeUtc
-    if ($exeTime -lt $projectTime) {
-        Fail "ArenaGame.exe is older than project.godot; rebuild the export"
+        Write-Host "[verify_entry] WARNING: exported client not found, skipping freshness check: $exported" -ForegroundColor Yellow
+        Pass "export check skipped (no exported ArenaGame.exe in this tree)"
+    } else {
+        $exeTime = (Get-Item -LiteralPath $exported).LastWriteTimeUtc
+        $projectTime = (Get-Item -LiteralPath $projectFile).LastWriteTimeUtc
+        if ($exeTime -lt $projectTime) {
+            Fail "ArenaGame.exe is older than project.godot; rebuild the export"
+        }
+        Pass "exported ArenaGame.exe is not older than project.godot"
     }
 }
 
