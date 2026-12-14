@@ -7,6 +7,11 @@ extends CanvasLayer
 var label: Label
 var _accum := 0.0
 var _net: Node = null
+## F3-состояние пользователя (раньше — сам visible).
+var _user_visible := true
+## Временное скрытие на время модального диалога (t_0178): Dim alpha=0.65
+## белый текст не скрывает, а лишь приглушает — оверлей прячется сам.
+var _modal_hidden := false
 
 func _ready() -> void:
 	layer = 100
@@ -21,6 +26,16 @@ func _ready() -> void:
 	add_child(label)
 	# Автолоад может ещё не существовать в -s-пробах — только в игре.
 	_net = get_node_or_null("/root/NetworkManager")
+
+## Скрыть/показать оверлей на время модалки (вызывает CharacterDeleteDialog).
+## Итоговая видимость = F3-состояние И не модалка: F3 во время модалки
+## меняет только _user_visible и применится после её закрытия.
+func set_modal_hidden(hidden: bool) -> void:
+	_modal_hidden = hidden
+	_apply_visibility()
+
+func _apply_visibility() -> void:
+	visible = _user_visible and not _modal_hidden
 
 func _process(delta: float) -> void:
 	_accum += delta
@@ -39,4 +54,5 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo \
 			and event.physical_keycode == KEY_F3:
-		visible = not visible
+		_user_visible = not _user_visible
+		_apply_visibility()

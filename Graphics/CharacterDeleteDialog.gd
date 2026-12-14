@@ -26,6 +26,9 @@ var _label: Label
 func _ready() -> void:
 	layer = LAYER
 	visible = false
+	# Скрытие диалога снаружи (CharacterSelect._hide_delete ставит visible=false)
+	# обязано вернуть FpsCounter: слушаем собственное visibility_changed.
+	visibility_changed.connect(_on_visibility_changed)
 	_build()
 
 ## Показать диалог для персонажа с именем `char_name`.
@@ -33,6 +36,18 @@ func ask(char_name: String) -> void:
 	if _label != null:
 		_label.text = "Удалить персонажа «%s»? Это необратимо." % char_name
 	visible = true
+	_set_fps_modal_hidden(true)
+
+func _on_visibility_changed() -> void:
+	if not visible:
+		_set_fps_modal_hidden(false)
+
+## FpsCounter (автолоад, слой 100) сам прячется на время модалки: Dim с
+## alpha=0.65 белый FPS/PING не скрывает, а лишь приглушает (t_0178, 11-ответ).
+func _set_fps_modal_hidden(hidden: bool) -> void:
+	var fps := get_tree().root.find_child("FpsCounter", true, false)
+	if fps != null and fps.has_method("set_modal_hidden"):
+		fps.call("set_modal_hidden", hidden)
 
 ## Полный rect вьюпорта: preset + явные offsets 0 (иначе keep_offsets=false
 ## сохраняет текущий — нулевой у свежесозданного узла — размер).
