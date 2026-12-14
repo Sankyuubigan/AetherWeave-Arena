@@ -54,7 +54,7 @@ const SLOT_RADIUS := {
 	"lowerarm_l": 0.045, "lowerarm_r": 0.045,
 	"thigh_l": 0.075, "thigh_r": 0.075,
 	"calf_l": 0.06, "calf_r": 0.06,
-	"foot_l": 0.05, "foot_r": 0.05,
+	"foot_l": 0.04, "foot_r": 0.04,
 }
 ## Масса по слоту (кг): таз/грудь тяжелее конечностей — тело ложится, а не
 ## встаёт на голову. Сумма ~56 кг.
@@ -327,11 +327,15 @@ func _build_physical_bones(skel: Skeleton3D) -> PhysicalBoneSimulator3D:
 		var pb := _create_physical_bone(skel, bone_id, slot, relative_rest, whitelist)
 		if pb == null:
 			continue
-		sim.add_child(pb)
 		pb.bone_name = skel.get_bone_name(bone_id)
+		sim.add_child(pb)
 		built.append("%s(%s)" % [skel.get_bone_name(bone_id), slot])
 		# JointType/лимиты/масса выставляются в _activate_physical_bones
 		# (apply_realism) — здесь только геометрия кости.
+	# PhysicalBone3D на ENTER_TREE сам стартует симуляцию (pb.cpp) — суставы
+	# могли создаться до того, как все кости построены/настроены. Останавливаем:
+	# настоящий старт — в _activate_physical_bones после apply_realism.
+	sim.physical_bones_stop_simulation()
 	print("[Ragdoll] физ-тела: %d костей из %d в скелете: %s" % [built.size(), count, str(built)])
 	return sim
 
@@ -354,6 +358,13 @@ func _create_physical_bone(skel: Skeleton3D, bone_id: int, slot: String,
 		var own := skel.get_bone_rest(bone_id).origin
 		dir_local = own.normalized() if own.length() > 0.001 else Vector3(0, 1, 0)
 		length = LEAF_CAPSULE_LEN
+	# Стопа: капсула на всю длину до носка идёт вперёд-ВНИЗ (ось стопы в rest
+	# наклонена ~36° к горизонту) — в стоячей позе её низ уже ниже пола,
+	# при падении носок втыкается в пол и контакт+сустав взрывают тело
+	# (проба temp/probe_explosion.gd: F21 скорость стопы 34 м/с, bbox 20 м).
+	# Укорачиваем до 65% длины: якорь сустава не зависит от длины капсулы.
+	if slot == "foot_l" or slot == "foot_r":
+		length *= 0.65
 	var radius: float = SLOT_RADIUS.get(slot, 0.06)
 	var height := maxf(length, 2.0 * radius + 0.02)
 	var half_height := height * 0.5

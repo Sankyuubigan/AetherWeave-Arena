@@ -61,7 +61,7 @@ static func cone_limits_for(category: String) -> Vector2:
 		"wrist": return Vector2(35.0, 20.0)
 		"hip": return Vector2(65.0, 30.0)
 		"knee": return Vector2(50.0, 10.0)
-		"ankle": return Vector2(35.0, 15.0)
+		"ankle": return Vector2(60.0, 40.0)
 		_: return Vector2(40.0, 20.0)
 
 # Анатомическая ось HINGE-сустава в пространстве скелета (кукла: лицо +Z,
@@ -114,6 +114,10 @@ static func apply_realism(pb: PhysicalBone3D, bone_name: String, use_hinge: bool
 	if use_hinge and (cat == "elbow" or cat == "knee"):
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_HINGE
 		pb.set("joint_constraints/angular_limit_enabled", true)
+		# ВАЖНО: свойство joint_constraints/* ждёт ГРАДУСЫ — движок сам делает
+		# deg_to_rad внутри (pb3d.cpp HingeJointData::_set, строка 257), а _get
+		# возвращает градусы. deg_to_rad() здесь = двойное преобразование
+		# (лимит 140° превращался в 2.4°). Замер t_0179 это подтвердил.
 		pb.set("joint_constraints/angular_limit_lower", -8.0)
 		pb.set("joint_constraints/angular_limit_upper", 140.0 if cat == "elbow" else 125.0)
 		# Ось вращения HINGE — локальная Z джойнта: joint_offset переводит её
@@ -126,12 +130,23 @@ static func apply_realism(pb: PhysicalBone3D, bone_name: String, use_hinge: bool
 	else:
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_CONE
 		var lim := cone_limits_for(cat)
+		# ВАЖНО: свойство joint_constraints/* ждёт ГРАДУСЫ — движок сам делает
+		# deg_to_rad внутри (pb3d.cpp ConeJointData::_set, строки 176/182), а _get
+		# возвращает градусы (дефолт swing=45, twist=180 — это градусы в _get).
+		# deg_to_rad() здесь = двойное преобразование: лимит 18° превращался
+		# в 0.31°, сустав запирался почти наглухо и солвер переворачивал конечность
+		# насквозь (замер t_0179: dev до 235° при «лимите» 0.3–1°).
 		pb.set("joint_constraints/swing_span", lim.x)
 		pb.set("joint_constraints/twist_span", lim.y)
-		# Дефолтный softness=0.8 делает лимиты «резиновыми»: под весом тела
-		# сустав уезжает далеко за swing_span (замер t_0179: стопа 104° при
-		# лимите 35°). Ужесточаем до почти жёсткого упора.
-		pb.set("joint_constraints/softness", 0.15)
+		# softness/bias — параметры мягкого ограничителя cone-twist (GodotPhysics,
+		# godot_cone_twist_joint_3d.cpp): twist-коррекция включается при
+		# |twist| > span*softness с гейном correction/dt*bias. softness=0.15
+		# (было) включал коррекцию на 15% лимита с огромным гейном — сустав
+		# раскачивался и переворачивался насквозь (замер t_0179: dev 236°,
+		# взрыв на F067). Дефолты движка softness=0.8/bias=0.3 — мягкое
+		# включение у лимита; bias 0.3→0.6 чуть жёстче удержание.
+		pb.set("joint_constraints/softness", 0.8)
+		pb.set("joint_constraints/bias", 0.6)
 
 
 ## Задаётся спавнером ДО add_child (в _ready кости уже в физике).
