@@ -62,6 +62,22 @@ static func cone_limits_for(category: String) -> Vector2:
 		"ankle": return Vector2(35.0, 15.0)
 		_: return Vector2(40.0, 20.0)
 
+# Анатомическая ось HINGE-сустава в пространстве скелета (кукла: лицо +Z,
+# ноги вдоль -Y, руки в T-позе). HINGE Godot вращается вокруг ЛОКАЛЬНОЙ Z
+# оси джойнта (joint_transf = global * joint_offset), поэтому базис ниже
+# ставит локальную Z на ось вращения: колено — мировая X (голень назад =
+# сгибание), локоть L — +Y, локоть R — -Y (предплечье вперёд = сгибание).
+# Без этого joint_offset=identity и «колено» гнулось ВБОК (замер t_0179:
+# колени 87-94° вбок при лимите [-8..125] не в той плоскости).
+static func _hinge_axis_basis(cat: String, bone_name: String) -> Basis:
+	if cat == "knee":
+		return Basis(Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0))
+	if cat == "elbow":
+		if bone_name.to_lower().contains("r") and not bone_name.to_lower().contains("l"):
+			return Basis(Vector3(0, 0, 1), Vector3(-1, 0, 0), Vector3(0, -1, 0))
+		return Basis(Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0))
+	return Basis.IDENTITY
+
 # Масса кости по категории (кг, пропорции тела ~70 кг).
 static func mass_for(bone_name: String) -> float:
 	match category_for(bone_name):
@@ -92,6 +108,13 @@ static func apply_realism(pb: PhysicalBone3D, bone_name: String, use_hinge: bool
 		pb.set("joint_constraints/angular_limit_enabled", true)
 		pb.set("joint_constraints/angular_limit_lower", -8.0)
 		pb.set("joint_constraints/angular_limit_upper", 140.0 if cat == "elbow" else 125.0)
+		# Ось вращения HINGE — локальная Z джойнта: joint_offset переводит её
+		# в анатомическую ось кости (см. _hinge_axis_basis). pb.transform здесь —
+		# поза кости в сцене (до ENTER_TREE ребёнка), сустав создастся позже
+		# уже с этим offset.
+		var desired_axis := _hinge_axis_basis(cat, bone_name)
+		var local_basis := pb.transform.basis.inverse() * desired_axis
+		pb.joint_offset = Transform3D(local_basis, Vector3.ZERO)
 	else:
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_CONE
 		var lim := cone_limits_for(cat)
@@ -109,16 +132,48 @@ static func apply_realism(pb: PhysicalBone3D, bone_name: String, use_hinge: bool
 @export var lifetime := 12.0
 @export var sink_time := 1.5
 
-func _ready() -> void:
+## Подготовка ДО входа детей в дерево: PhysicalBone3D::_notification(ENTER_TREE)
+## сам запускает симуляцию (pb.cpp:759) и ставит тела через
+## reset_to_rest_position() — это происходит РАНЬШЕ _ready трупа. Поэтому
+## раскладку и лимиты готовим в _enter_tree (родитель входит в дерево раньше
+## детей), иначе все 13 тел встают в origin скелета («клубок»).
+func _enter_tree() -> void:
 	var sim := _find_simulator(self)
 	if sim == null:
-		queue_free()
 		return
+	# ПЕРВОПРИЧИНА «тряпки» (t_0179): в сцене куклы bone_rest записаны
+	# АБСОЛЮТНЫМИ позициями (как локальные), а позы костей вообще identity.
+	# reset_to_rest_position() ставит тело в
+	# skeleton_global * get_bone_global_pose(bone) * body_offset — при identity
+	# позе ВСЕ 13 тел оказываются в одной точке origin скелета: рэгдолл был
+	# кучей капсул в одной точке, а не скелетом. bone_rest в ассете — это и
+	# есть абсолютная раскладка костей, ставим позы по ней (локальная поза =
+	# parent_global^-1 * желаемый_global).
+	var skel := _find_skeleton(self)
+	if skel:
+		var desired := {}
+		for c in sim.get_children():
+			if c is PhysicalBone3D:
+				var bone := skel.find_bone(c.bone_name)
+				if bone != -1:
+					desired[bone] = skel.get_bone_rest(bone)
+		for bone in desired:
+			var parent := skel.get_bone_parent(bone)
+			var parent_global := Transform3D.IDENTITY
+			if parent != -1 and desired.has(parent):
+				parent_global = desired[parent]
+			skel.set_bone_pose(bone, parent_global.affine_inverse() * desired[bone])
 	# Реализм до старта симуляции: лимиты/демпфинг применяются и к уже
 	# сохранённой сцене куклы (в .tscn зашиты дефолтные twist=180).
 	for c in sim.get_children():
 		if c is PhysicalBone3D:
 			apply_realism(c, c.bone_name, true)
+
+func _ready() -> void:
+	var sim := _find_simulator(self)
+	if sim == null:
+		queue_free()
+		return
 	sim.physical_bones_start_simulation()
 	reset_physics_interpolation()
 	if not initial_impulse.is_zero_approx():
@@ -158,6 +213,15 @@ func set_tint(color: Color) -> void:
 		if m is BaseMaterial3D:
 			(m as BaseMaterial3D).albedo_color = color
 			mi.material_override = m
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node
+	for c in node.get_children():
+		var f := _find_skeleton(c)
+		if f:
+			return f
+	return null
 
 func _find_simulator(node: Node) -> PhysicalBoneSimulator3D:
 	if node is PhysicalBoneSimulator3D:

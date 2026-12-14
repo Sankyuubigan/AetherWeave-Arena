@@ -76,9 +76,9 @@ func _init() -> void:
 		# Лимиты/демпфинг по анатомии (t_0179) — запекаем в сцену; Corpse._ready
 		# применяет то же повторно, поэтому старая сцена без перегенерации тоже
 		# получает реализм.
+		pb.transform = Transform3D(basis, pivot)
 		if parent_name != "":
 			CorpseScript.apply_realism(pb, b_name, true)
-		pb.transform = Transform3D(basis, pivot)
 		sim.add_child(pb)
 
 		var cs := CollisionShape3D.new()

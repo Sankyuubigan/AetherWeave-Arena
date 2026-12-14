@@ -142,6 +142,10 @@ func _run() -> void:
 				if ppb:
 					var rel_now: Basis = ppb.global_transform.basis.inverse() * pb.global_transform.basis
 					var dev := Quaternion(rel_rest.inverse() * rel_now).get_angle() * 180.0 / PI
+					# get_angle() отдаёт 0..360: при w<0 угол >180 — это тот же
+					# сгиб в другую сторону (замер CalfL 237° = реальные 123°).
+					if dev > 180.0:
+						dev = 360.0 - dev
 					max_dev[pb.bone_name] = dev
 		print("RAGDOLL: отклонения суставов после оседания: ", max_dev)
 		_check(not nan_found, "гейт 8: нет NaN в позициях костей")
@@ -164,6 +168,55 @@ func _run() -> void:
 		for bn in limits:
 			var dev: float = max_dev.get(bn, 999.0)
 			_check(dev <= limits[bn], "гейт 8: %s отклонение %.0f° <= %.0f°" % [bn, dev, limits[bn]])
+
+		# ── Гейт 9: ИТОГОВАЯ ПОЗА (t_0179) ────────────────────────────────
+		# Гейты 7-8 меряют отклонения суставов от rest, но «клубок» из 13 тел
+		# в одной точке проходил их (отклонения нулевые). Здесь меряется сама
+		# поза: тело должно быть ВЫТЯНУТО и ЛЕЖАТЬ. На старом коде (все PB в
+		# origin скелета) габариты ~0 → гейт падает.
+		var pos := {}
+		for c in sim2.get_children():
+			if c is PhysicalBone3D:
+				pos[(c as PhysicalBone3D).bone_name] = (c as PhysicalBone3D).global_position
+		var lo := Vector3(999, 999, 999)
+		var hi := Vector3(-999, -999, -999)
+		for bn in pos:
+			lo = lo.min(pos[bn])
+			hi = hi.max(pos[bn])
+		var size := hi - lo
+		var diag := size.length()
+		print("RAGDOLL: габариты тела %.2f x %.2f x %.2f (диагональ %.2f, высота %.2f)" % [size.x, size.y, size.z, diag, size.y])
+		_check(diag >= 1.0, "гейт 9: тело не сжато в точку (диагональ %.2f >= 1.0 м)" % diag)
+		_check(size.y <= 0.45, "гейт 9: тело лежит, а не стоит (высота %.2f <= 0.45 м)" % size.y)
+		# Инвариант раскладки: тела PB жёсткие, расстояние между соседними
+		# костями фиксировано анатомией (rest: таз→голова 0.60, бедро 0.40,
+		# голень 0.39, плечо 0.25). Если все тела стоят в одной точке
+		# (баг «клубка»), эти расстояния = 0 — гейт падает.
+		var chains := {"таз→голова": ["Pelvis", "Head", 0.45],
+			"бедро L": ["ThighL", "CalfL", 0.32], "бедро R": ["ThighR", "CalfR", 0.32],
+			"голень L": ["CalfL", "FootL", 0.30], "голень R": ["CalfR", "FootR", 0.30],
+			"плечо L": ["ArmL", "ForeArmL", 0.18], "плечо R": ["ArmR", "ForeArmR", 0.18]}
+		for label in chains:
+			var spec: Array = chains[label]
+			var a: Vector3 = pos.get(spec[0], Vector3.ZERO)
+			var b: Vector3 = pos.get(spec[1], Vector3.ZERO)
+			var d := a.distance_to(b)
+			_check(d >= float(spec[2]), "гейт 9: %s = %.2f м >= %.2f (кости на скелете, не в куче)" % [label, d, spec[2]])
+		var pelvis_y: float = pos.get("Pelvis", Vector3(0, -9, 0)).y
+		var chest_y: float = pos.get("Chest", Vector3(0, -9, 0)).y
+		_check(pelvis_y > 0.03 and pelvis_y < 0.7, "гейт 9: таз на полу (y=%.2f)" % pelvis_y)
+		_check(chest_y > 0.03 and chest_y < 0.7, "гейт 9: грудь на полу (y=%.2f)" % chest_y)
+		# Колено по позициям костей: угол при Calf между Thigh и Foot.
+		for side in ["L", "R"]:
+			var th: Vector3 = pos.get("Thigh" + side, Vector3.ZERO)
+			var ca: Vector3 = pos.get("Calf" + side, Vector3.ZERO)
+			var fo: Vector3 = pos.get("Foot" + side, Vector3.ZERO)
+			# В rest-позе векторы Calf→Thigh и Calf→Foot противоположны (180°),
+			# поэтому сгиб = 180 - угол. Сверка с отклонением: 180-57=123° =
+			# отклонение CalfL 122.6° — сходится.
+			var knee := 180.0 - rad_to_deg((th - ca).angle_to(fo - ca))
+			_check(knee <= 135.0, "гейт 9: колено %s согнуто %.0f° <= 135° (без гиперразгиба)" % [side, knee])
+			print("RAGDOLL: колено %s = %.0f°" % [side, knee])
 	corpse2.queue_free()
 	await process_frame
 

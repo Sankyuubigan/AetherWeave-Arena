@@ -32,6 +32,15 @@ func _run() -> void:
 
 	var enemies := []
 	_collect_enemies(scene, enemies)
+	# Арена генерируется процедурно (рельеф/скаттер), враги спавнятся позже
+	# первого кадра — ждём до 6 с, а не фиксированную секунду.
+	var waited := 1.0
+	while enemies.is_empty() and waited < 6.0:
+		await create_timer(0.5).timeout
+		waited += 0.5
+		enemies.clear()
+		_collect_enemies(scene, enemies)
+	print("PROBE: врагов найдено %d через %.1f с" % [enemies.size(), waited])
 	_check("враги найдены (%d)" % enemies.size(), enemies.size() > 0)
 	if enemies.is_empty():
 		print("GATE FAILURES: -")
