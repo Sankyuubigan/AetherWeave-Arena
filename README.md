@@ -1,5 +1,5 @@
 # AetherWeave Arena - Project Overview
-![Картинка](https://deti-i-mama.ru/wp-content/uploads/2017/10/zarya.jpg)
+![AetherWeave Arena](Graphics/icon_arena.png)
 
 Славная игра помогает в становлении человеку, в игровом процессе мы можем приближаться к настоящему себе, к гармонизации личности.
 
@@ -12,8 +12,8 @@
 * **Жанр:** 3D Action от третьего лица (PvP + PvE).
 * **Боевка:** Non-target, магия, динамика.
 * **Язык разработки:** Строго **GDScript** (Godot 4).
-* **Сетевая модель (Этап 1 - P2P):** Режим "Игрок-Хост" (Listen Server). Игроки могут сами создавать лобби бесплатно.
-* **Сетевая модель (Этап 2 - Dedicated):** Когда игра масштабируется (например, клановые бои на 32 человека), проект компилируется в режиме "Без визуала" (Headless) и выкладывается в открытый доступ, чтобы комьюнити могло запускать выделенные сервера на мощных машинах.
+* **Сетевая модель (Этап 1 - P2P):** Режим «Игрок-Хост» (Listen Server). Игроки могут сами создавать лобби бесплатно — по IP (ENet) или через Steam-лобби (`SteamTransport`, godotsteam). Транспорт спрятан за интерфейсом `NetworkTransport`, меню и спавнер о нём не знают.
+* **Сетевая модель (Этап 2 - Dedicated):** Выделенный сервер уже собирается: экспорт-пресет «Linux Dedicated Server» (`dedicated_server=true`) даёт headless-бинарь `ArenaServer.x86_64` без визуала, который комьюнити может поднять на своей машине (systemd-юнит и инструкция — в `deploy/README.md`).
 
 ## 3. Сетевые парадигмы (Строгие правила)
 Игра строится на трех китах киберспортивного мультиплеера:
@@ -35,3 +35,30 @@ D:\Programs\Godot\Godot_v4.8-beta3\Godot_v4.8-beta3_win64_console.exe --path <к
 
 Поток входа, реестр скинов, формат `user://characters.json` и ручной чек-лист —
 в `docs/main_menu_characters.md`.
+
+## 5. Технологический стек и ключевые системы
+
+### Сеть: netfox и rollback
+* **netfox 1.35.3** (автолоады `NetworkTime`, `NetworkRollback`, `NetworkEvents`, `NetworkPerformance`) + `netfox.extras`.
+* **Сервер-авторитет с rollback:** клиент шлёт ввод, сервер симулирует и рассылает состояние; клиент предсказывает и ре-симулирует прошлые тики (`RollbackSynchronizer`, `TickInterpolator`, `_rollback_tick` в `PlayerController`).
+* **Транспорты:** `ENetTransport` (IP) и `SteamTransport` (Steam-лобби, `SteamMultiplayerPeer`, dev AppID 480) за общим интерфейсом `NetworkTransport`.
+* **Lag compensation:** `LagCompensation` хранит историю хитбоксов, чтобы проверять попадание «назад во времени» в пределах окна компенсации.
+
+### Ритм-механика барда
+* **PLL-часы:** `RhythmConductor` ведёт монотонное `song_time`, мягко подтянутое к аудио-времени лупа (lookahead 1.5 с, без жёсткого снэпа — иначе масс-Miss при честных попаданиях).
+* **1€-фильтр:** `OneEuroFilter` (Casiez 2012) сглаживает время для визуала нот без заметного лага на быстрых изменениях.
+* **Окна нажатий:** `RhythmJudge` — Perfect −55..+70 мс, Good −110..+130 мс; промах и пустой пресс штрафуют Поток (`BardFlowComponent`, `BardGrooveComponent`).
+
+### Процедурные арены
+* `Logic/Procedural/TerrainBuilder.gd` + `Scenes/ProceduralArena.tscn`; `HellArena` — рельеф, базальтовые шпили, лава и враги-FSM.
+* **Детерминизм (HellArena):** все случайности идут от одного `arena_seed`, чтобы сервер и клиенты построили идентичную карту. `ProceduralArena` пока сеет шум случайно на старте.
+
+### Data-driven скиллы
+* Скилл = `Skill` (контейнер) + массив `Effect` (атомарные кирпичики); отдельного скрипта на каждый скилл нет.
+* `SkillDB` — реестр встроенных скиллов; `UserSkillDB` + `SkillSerializer` — пользовательские скиллы в `user://custom_skills.json`.
+* **Кузница скиллов** (`SkillForge`, `SkillForgeWindow`) — зона у стола зачарований: собрать скилл из эффектов, сохранить и сразу увидеть его в магазине и ActionBar.
+
+## 6. Админка и чек-лист
+* `admin/start_admin.bat` поднимает единый Python-сервер на `http://localhost:8181/` (`admin/server.py`): статические страницы админки, каталоги 3D/врагов/анимаций и API скиллов.
+* API скиллов читает `temp/skills_dump.json` (регенерируется при старте) и пишет `Data/skill_branches.json` с теми же границами, что `SkillBranchDB.gd`.
+* Чек-лист (`admin/checklist*.py`, `admin/viewer_checklist.html`) — список «что сделано и ждёт вердикта»; с 04.12.2026 помечен LEGACY: проверки задач переехали в fleet-harness.
