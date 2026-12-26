@@ -143,7 +143,7 @@ func _activate_physical_bones(body: Node3D, sim: PhysicalBoneSimulator3D, amount
 						is_root = false
 						break
 					p = skel.get_bone_parent(p)
-			RagdollCorpseScript.apply_realism(pb, pb.bone_name, false, is_root)
+			RagdollCorpseScript.apply_realism(pb, pb.bone_name, pb.has_meta("hinge_axis_body"), is_root)
 			pbs.append(pb)
 			total_mass += pb.mass
 	sim.physical_bones_start_simulation()
@@ -329,6 +329,12 @@ func _build_physical_bones(skel: Skeleton3D) -> PhysicalBoneSimulator3D:
 			continue
 		pb.bone_name = skel.get_bone_name(bone_id)
 		sim.add_child(pb)
+		# HINGE-ось для колена/локтя/голеностопа (t_0179): считается по REST-позе
+		# скелета и живёт в body-пространстве кости, поэтому не зависит от позы
+		# смерти, в которой создаётся сустав. Нет meta — сустав останется CONE.
+		var hinge_axis := _hinge_axis_for(skel, bone_id, slot, relative_rest, pb)
+		if hinge_axis != Vector3.ZERO:
+			pb.set_meta("hinge_axis_body", hinge_axis)
 		built.append("%s(%s)" % [skel.get_bone_name(bone_id), slot])
 		# JointType/лимиты/масса выставляются в _activate_physical_bones
 		# (apply_realism) — здесь только геометрия кости.
@@ -338,6 +344,40 @@ func _build_physical_bones(skel: Skeleton3D) -> PhysicalBoneSimulator3D:
 	sim.physical_bones_stop_simulation()
 	print("[Ragdoll] физ-тела: %d костей из %d в скелете: %s" % [built.size(), count, str(built)])
 	return sim
+
+## «Вперёд» персонажа из геометрии стопы (стопа→носок) в пространстве скелета.
+## Не зависит от поворота Skeleton3D (у UE-скинов он не identity).
+static func _forward_from_feet(skel: Skeleton3D, relative_rest: Array[Transform3D]) -> Vector3:
+	for i in skel.get_bone_count():
+		var n := _norm_bone_name(skel.get_bone_name(i))
+		if not (n.contains("ball") or n.contains("toe")):
+			continue
+		var p := skel.get_bone_parent(i)
+		if p < 0:
+			continue
+		var d := relative_rest[i].origin - relative_rest[p].origin
+		if d.length() > 0.01:
+			return d.normalized()
+	return Vector3(0, 0, -1)
+
+## Анатомическая ось HINGE по REST-позе скина (t_0179). Расчёт оси и знака —
+## общий с куклой (RagdollCorpse.hinge_axis_for), здесь только перевод в
+## body-пространство кости (мир = skel * pose * body_offset * v).
+static func _hinge_axis_for(skel: Skeleton3D, bone_id: int, slot: String,
+		relative_rest: Array[Transform3D], pb: PhysicalBone3D) -> Vector3:
+	var cat := RagdollCorpseScript.category_for(slot)
+	if cat == "spine" and slot == "pelvis":
+		return Vector3.ZERO
+	var parent := skel.get_bone_parent(bone_id)
+	if parent < 0:
+		return Vector3.ZERO
+	var dir1 := relative_rest[bone_id].origin - relative_rest[parent].origin
+	var fwd := _forward_from_feet(skel, relative_rest)
+	var axis := RagdollCorpseScript.hinge_axis_for(cat, dir1, fwd)
+	if axis == Vector3.ZERO:
+		return Vector3.ZERO
+	var to_body := (relative_rest[bone_id].basis * pb.body_offset.basis).inverse()
+	return (to_body * axis).normalized()
 
 func _create_physical_bone(skel: Skeleton3D, bone_id: int, slot: String,
 		relative_rest: Array[Transform3D], whitelist: Dictionary) -> PhysicalBone3D:

@@ -50,6 +50,40 @@ static func category_for(bone_name: String) -> String:
 		return "spine"
 	return "default"
 
+## Анатомическая ось HINGE по rest-позициям (t_0179) — общая для скинов и куклы.
+## Ось = cross(кость, вперёд персонажа): плоскость сгибания задают направление
+## кости и «вперёд», поэтому ось не вырождается даже в прямой rest-позе (у локтя
+## предплечье и кисть коллинеарны — cross(dir1, dir2) там всегда ноль).
+## Знак подобран так, чтобы ЕСТЕСТВЕННОЕ сгибание (колено — стопа назад, локоть —
+## кисть вперёд, голеностоп — носок вниз, остальное — вперёд) было ПОЛОЖИТЕЛЬНЫМ
+## поворотом по правой тройке вокруг оси. HINGE-угол Godot = -φ (hinge.cpp:353),
+## поэтому сгибание в лимитах сустава — ОТРИЦАТЕЛЬНАЯ сторона (см. apply_realism).
+## dir1 — направление кости (кость − родитель), fwd — «вперёд» в том же
+## пространстве. Возвращает ось в том же пространстве или ZERO, если вырождено.
+static func hinge_axis_for(cat: String, dir1: Vector3, fwd: Vector3) -> Vector3:
+	if dir1.length() < 0.001:
+		return Vector3.ZERO
+	dir1 = dir1.normalized()
+	var axis := dir1.cross(fwd)
+	if axis.length() < 0.15:
+		axis = dir1.cross(Vector3.UP)
+	if axis.length() < 0.15:
+		return Vector3.ZERO
+	axis = axis.normalized()
+	var flex_dir := Vector3.ZERO
+	match cat:
+		"knee":
+			flex_dir = -fwd
+		"elbow":
+			flex_dir = fwd
+		"ankle":
+			flex_dir = Vector3.DOWN
+		_:
+			flex_dir = fwd
+	if dir1.cross(flex_dir).dot(axis) > 0.0:
+		axis = -axis
+	return axis
+
 # Лимиты Cone-сустава: [swing_span, twist_span] в градусах.
 static func cone_limits_for(category: String) -> Vector2:
 	match category:
@@ -71,13 +105,19 @@ static func cone_limits_for(category: String) -> Vector2:
 # сгибание), локоть L — +Y, локоть R — -Y (предплечье вперёд = сгибание).
 # Без этого joint_offset=identity и «колено» гнулось ВБОК (замер t_0179:
 # колени 87-94° вбок при лимите [-8..125] не в той плоскости).
+# ЗНАК (t_0179, проба куклы): HINGE-угол Godot = -φ (hinge.cpp:353), а лимиты
+# куклы [-8..125/140] ждут сгибание на ПОЛОЖИТЕЛЬНОЙ стороне. Значит ось обязана
+# давать сгибание = -φ: колено Z=-X, локоть L Z=-Y, локоть R Z=+Y. Прежние оси
+# (Z=+X/+Y/-Y) давали сгибание на отрицательной стороне с лимитом всего 8°:
+# мотор бился со сложенной конечностью и на F070 кукла взрывалась (v=891 м/с).
+# Переворот Z делается вместе с X, чтобы базис остался собственным вращением.
 static func _hinge_axis_basis(cat: String, bone_name: String) -> Basis:
 	if cat == "knee":
-		return Basis(Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0))
+		return Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0))
 	if cat == "elbow":
 		if bone_name.to_lower().contains("r") and not bone_name.to_lower().contains("l"):
-			return Basis(Vector3(0, 0, 1), Vector3(-1, 0, 0), Vector3(0, -1, 0))
-		return Basis(Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0))
+			return Basis(Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 1, 0))
+		return Basis(Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(0, -1, 0))
 	return Basis.IDENTITY
 
 # Масса кости по категории (кг, пропорции тела ~70 кг).
@@ -111,7 +151,63 @@ static func apply_realism(pb: PhysicalBone3D, bone_name: String, use_hinge: bool
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_NONE
 		return
 	var cat := category_for(bone_name)
-	if use_hinge and (cat == "elbow" or cat == "knee"):
+	var axis_body: Variant = pb.get_meta("hinge_axis_body") if pb.has_meta("hinge_axis_body") else null
+	if axis_body != null:
+		# HINGE по анатомической оси из REST-позы скина (t_0179). Ось лежит в
+		# body-пространстве кости, поэтому не зависит от позы смерти, в которой
+		# создаётся сустав. Cone здесь не годится НИ НА ОДНОМ суставе: в
+		# GodotPhysics это МЯГКИЙ ограничитель (Bullet-стиль), под ударом он
+		# пробивается, ось вырождается и солвер переворачивает конечность
+		# насквозь (замеры: dev 215-239° на колене, локте и плече). HINGE —
+		# жёсткий ограничитель с мотором (hinge.cpp:281-333).
+		pb.joint_type = PhysicalBone3D.JOINT_TYPE_HINGE
+		pb.set("joint_constraints/angular_limit_enabled", true)
+		# Свойство ждёт ГРАДУСЫ (pb3d.cpp HingeJointData::_set:257). HINGE-угол
+		# Godot = -φ (hinge.cpp:353), а ось в _hinge_axis_for выбрана так, что
+		# естественное сгибание = +φ, т.е. ОТРИЦАТЕЛЬНЫЙ угол сустава: сгибание
+		# живёт в нижней границе, переразгибание — в верхней.
+		match cat:
+			"knee":
+				pb.set("joint_constraints/angular_limit_lower", -135.0)
+				pb.set("joint_constraints/angular_limit_upper", 8.0)
+			"elbow":
+				pb.set("joint_constraints/angular_limit_lower", -140.0)
+				pb.set("joint_constraints/angular_limit_upper", 8.0)
+			"ankle":
+				# Голеностоп: plantarflexion (носок вниз) — сгибание,
+				# dorsiflexion (носок вверх) — ограниченный перегиб.
+				pb.set("joint_constraints/angular_limit_lower", -45.0)
+				pb.set("joint_constraints/angular_limit_upper", 20.0)
+			"spine":
+				pb.set("joint_constraints/angular_limit_lower", -25.0)
+				pb.set("joint_constraints/angular_limit_upper", 15.0)
+			"neck":
+				pb.set("joint_constraints/angular_limit_lower", -40.0)
+				pb.set("joint_constraints/angular_limit_upper", 25.0)
+			"shoulder":
+				pb.set("joint_constraints/angular_limit_lower", -45.0)
+				pb.set("joint_constraints/angular_limit_upper", 45.0)
+			"upperarm":
+				pb.set("joint_constraints/angular_limit_lower", -70.0)
+				pb.set("joint_constraints/angular_limit_upper", 70.0)
+			"hip":
+				pb.set("joint_constraints/angular_limit_lower", -100.0)
+				pb.set("joint_constraints/angular_limit_upper", 35.0)
+			_:
+				pb.set("joint_constraints/angular_limit_lower", -60.0)
+				pb.set("joint_constraints/angular_limit_upper", 60.0)
+		# Ось вращения HINGE — локальная Z джойнта: ставим её в анатомическую
+		# ось, X/Y — любой ортонормированный базис вокруг неё.
+		var z: Vector3 = (axis_body as Vector3).normalized()
+		var x := z.cross(Vector3.UP)
+		if x.length() < 0.01:
+			x = z.cross(Vector3.RIGHT)
+		x = x.normalized()
+		var y := z.cross(x)
+		# origin joint_offset — точка сустава (начало кости в body-пространстве),
+		# её нельзя обнулять: сустав обязан остаться на стыке костей.
+		pb.joint_offset = Transform3D(Basis(x, y, z), pb.joint_offset.origin)
+	elif use_hinge and (cat == "elbow" or cat == "knee"):
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_HINGE
 		pb.set("joint_constraints/angular_limit_enabled", true)
 		# ВАЖНО: свойство joint_constraints/* ждёт ГРАДУСЫ — движок сам делает
@@ -204,6 +300,34 @@ func _enter_tree() -> void:
 						is_root = false
 						break
 					p = skel.get_bone_parent(p)
+			# Кукольный путь: колено/локоть и позвоночник остаются на своих осях и
+			# лимитах (тест t_0179 требует колено [-8..125] и Chest = CONE с
+			# twist_span). Остальные суставы куклы получают HINGE по rest-раскладке:
+			# Cone в GodotPhysics пробивается под ударом и солвер переворачивает
+			# конечность насквозь (кукла разлеталась: таз y=155).
+			if skel and pb_bone != -1 and not is_root:
+				var cat := category_for(c.bone_name)
+				if cat != "spine" and cat != "knee" and cat != "elbow":
+					var parent_bone := skel.get_bone_parent(pb_bone)
+					# Кукла смотрит в +Z (носки стоп в +Z по rest-базису стопы).
+					# Направление кости — кость→ребёнок: родитель→кость у куклы
+					# даёт диагональ таз→бедро (ось на ~48° мимо анатомической).
+					var dir1 := Vector3.ZERO
+					for bi in skel.get_bone_count():
+						if skel.get_bone_parent(bi) == pb_bone and doll_bones.has(skel.get_bone_name(bi)):
+							dir1 = skel.get_bone_rest(bi).origin - skel.get_bone_rest(pb_bone).origin
+							break
+					if dir1.length() < 0.001 and parent_bone != -1:
+						dir1 = skel.get_bone_rest(pb_bone).origin - skel.get_bone_rest(parent_bone).origin
+					var axis := hinge_axis_for(cat, dir1, Vector3(0, 0, 1))
+					# Голеностоп куклы: dir1 ∥ flex_dir(DOWN) — тест знака в
+					# hinge_axis_for вырожден (cross=0), ось выходит перевёрнутой:
+					# подошвенное сгибание обязано жить в нижней границе [-45..20].
+					if cat == "ankle":
+						axis = -axis
+					if axis != Vector3.ZERO:
+						var to_body: Basis = (skel.get_bone_rest(pb_bone).basis * c.body_offset.basis).inverse()
+						c.set_meta("hinge_axis_body", (to_body * axis).normalized())
 			apply_realism(c, c.bone_name, true, is_root)
 
 func _ready() -> void:
