@@ -3,7 +3,8 @@
 #   1. no project.binary override in the project root;
 #   2. project.godot run/main_scene is MainMenu.tscn;
 #   3. launch.ps1 default branch passes no explicit scene (only -Arena may);
-#   4. Godot headless loads MainMenu.tscn from project.godot;
+#   4. Godot headless loads MainMenu.tscn from project.godot (the script class
+#      cache .godot/global_script_class_cache.cfg is seeded first when absent);
 #   5. exported ArenaGame.exe, if present, is not older than project.godot
 #      (absent export is a warning: build/ is gitignored, never in worktrees);
 #   6. every tracked .gd has its paired .gd.uid sidecar (and vice versa).
@@ -78,10 +79,59 @@ if (-not $SkipGodot) {
     if (-not (Test-Path -LiteralPath $GodotExe -PathType Leaf)) {
         Fail "Godot headless binary not found: $GodotExe"
     }
+
+    # 4a. Godot resolves every `class_name` ONLY through .godot/global_script_class_cache.cfg.
+    #     .godot/ is gitignored, so a fresh worktree has no cache and the headless load
+    #     dies with: Parse Error: Could not find type "..." (t_0187). Seed the small
+    #     cache files from the primary repo checkout (this script lives in
+    #     <primary>/scripts, so its parent is the primary root). The large .godot/imported
+    #     cache is NOT copied: the entry gate does not need it. If the primary cache is
+    #     unreachable, regenerate the cache with a Godot import scan of this tree.
+    $cacheFile = Join-Path $Root '.godot\global_script_class_cache.cfg'
+    if (-not (Test-Path -LiteralPath $cacheFile -PathType Leaf)) {
+        $primaryRoot = Split-Path -Parent $PSScriptRoot
+        if ($primaryRoot) { $primaryRoot = [System.IO.Path]::GetFullPath($primaryRoot) }
+        $primaryGodotDir = Join-Path $primaryRoot '.godot'
+        $primaryCache = Join-Path $primaryGodotDir 'global_script_class_cache.cfg'
+        $seedFiles = @('global_script_class_cache.cfg', 'uid_cache.bin', 'scene_groups_cache.cfg', 'extension_list.cfg', '.gdignore')
+        if (($primaryRoot -ne $Root) -and (Test-Path -LiteralPath $primaryCache -PathType Leaf)) {
+            $targetGodotDir = Join-Path $Root '.godot'
+            if (-not (Test-Path -LiteralPath $targetGodotDir -PathType Container)) {
+                New-Item -ItemType Directory -Path $targetGodotDir -Force | Out-Null
+            }
+            foreach ($seedName in $seedFiles) {
+                $seedSrc = Join-Path $primaryGodotDir $seedName
+                if (Test-Path -LiteralPath $seedSrc -PathType Leaf) {
+                    Copy-Item -LiteralPath $seedSrc -Destination (Join-Path $targetGodotDir $seedName) -Force
+                }
+            }
+            if (-not (Test-Path -LiteralPath $cacheFile -PathType Leaf)) {
+                Fail "could not seed script class cache from primary repo: $primaryCache"
+            }
+            Write-Host "[verify_entry] seeded .godot script class cache from primary repo: $primaryRoot"
+        } else {
+            Write-Host "[verify_entry] primary .godot cache not available, running Godot import scan: $Root"
+            $importLog = Join-Path $env:TEMP ("fleet_verify_entry_import_{0}.log" -f $PID)
+            if (Test-Path -LiteralPath $importLog) { Remove-Item -LiteralPath $importLog -Force }
+            $ErrorActionPreference = 'Continue'
+            & $GodotExe --headless --import --path $Root *> $importLog
+            $importExit = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            if (-not (Test-Path -LiteralPath $cacheFile -PathType Leaf)) {
+                $tail = if (Test-Path -LiteralPath $importLog) { (Get-Content -LiteralPath $importLog -Tail 20) -join "`n" } else { '' }
+                Fail "Godot import scan did not produce a script class cache (exit $importExit). Tail:`n$tail"
+            }
+            Remove-Item -LiteralPath $importLog -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     $log = Join-Path $env:TEMP ("fleet_verify_entry_{0}.log" -f $PID)
     if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
+    # Native stderr must not become a terminating error: the checks below own the verdict.
+    $ErrorActionPreference = 'Continue'
     & $GodotExe --headless --path $Root --quit-after 120 --verbose *> $log
     $godotExit = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
     if ($godotExit -ne 0) {
         $tail = if (Test-Path -LiteralPath $log) { (Get-Content -LiteralPath $log -Tail 20) -join "`n" } else { '' }
         Fail "Godot headless exited with $godotExit. Tail:`n$tail"
