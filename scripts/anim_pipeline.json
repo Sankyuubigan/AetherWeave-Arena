@@ -1,0 +1,21 @@
+{
+  "godot_exe": "D:/Programs/Godot/Godot_v4.8-beta3/Godot_v4.8-beta3_win64_console.exe",
+  "project_dir": "D:/Projects/3d_game",
+  "agent_tools_exe": "D:/Projects/cross-app-plugins/bin/agent-tools.exe",
+  "kimodo_dir": "D:/nn/kimodo.cpp",
+  "work_dir": "D:/nn/anim_outputs",
+  "neuro_soma_dir": "Graphics/Animations/neuro_soma",
+  "gate_script": "Generators/probe_hand_path.gd",
+  "retarget_script": "Generators/retarget_soma_anims.gd",
+  "invariants_test": "Generators/test_soma_invariants.gd",
+  "cast_test": "Generators/test_cast_anims.gd",
+  "smoke_scene": "Scenes/MainArena.tscn",
+  "timeouts": {
+    "list_types_secs": 60,
+    "generate_secs": 1800,
+    "gate_secs": 120,
+    "retarget_secs": 300,
+    "test_secs": 300,
+    "smoke_secs": 120
+  }
+}

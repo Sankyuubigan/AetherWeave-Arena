@@ -105,11 +105,15 @@ mod.use_collapse_triangulate = False
 
 ### Нейро-анимации кастов (SOMA30 / kimodo.cpp) — ССОТ `docs/animation_generation.md`
 Канон, правила промптов и реестр ошибок — там же. Генерация одной командой —
-тул `D:\Projects\cross-app-plugins\bin\agent-tools.exe anim --name <clip>
-(--prompt "..." | --prompt-file F) [--type cast_push]`: промпт → параллельные
-сиды kmd-generate → численный гейт probe_hand_path.gd → победитель в
-`Graphics/Animations/neuro_soma/<clip>/`. Без PASS гейта в проект ничего не
-попадает (EXIT≠0). Ретаргет (`retarget_soma_anims.gd`), тесты и смоук — по §2 ССОТ.
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/anim_pipeline.ps1 -Name <clip>
+-Type <type> (-Prompt "..." | -PromptFile F) [-Apply] [-Verify]` (пути — в
+`scripts/anim_pipeline.json`): промпт → сиды kmd-generate → численный гейт
+`probe_hand_path.gd` → атомарная установка победителя в
+`Graphics/Animations/neuro_soma/<clip>/` (+ prompt.txt/meta.json). Без PASS гейта
+в проект ничего не попадает (EXIT≠0). Тонкий CLI — `agent-tools anim status|generate|clean`
+(ядро `plugin-anim-engine/core`; пути через флаги/env/anim_config.json). Ретаргет
+(`retarget_soma_anims.gd`), тесты и смоук — по §2 ССОТ. Скелет SOMA30 (FK/имена/
+офсеты) — SSOT `Generators/soma_skeleton.gd` (общий для probe/retarget/test).
 
 ### Как работает `build_animations.gd`
 Скрипт конвертирует исходные FBX анимации в сжатый `.res` файл, который используют все скины:

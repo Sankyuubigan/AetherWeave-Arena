@@ -3,61 +3,38 @@ extends SceneTree
 ## «двумя руками держится в центре» + «фаербол криво»): FK по всем кадрам RAW
 ## SOMA из произвольного каталога (neuro_soma или out/), метрики кистей/бёдер,
 ## вердикт PASS/FAIL по типу клипа. Гейт прогоняется ДО ретаргета — мусорные
-## генерации не доезжают до игры.
+## генерации не доезжают до игры. FK — общий SOMA.fk (Generators/soma_skeleton.gd).
 ##   pistol_shoot   — правая вытянута вперёд (R_z_max≥0.45, y∈[1.10,1.65] в пике),
 ##                    левая вся клипа низко (y<1.10, z<0.35);
 ##   pistol_shoot_l — зеркально (левая вперёд, правая низко);
+##   cast_push      — толчок правой вперёд на высоте груди (R_z_max≥0.40,
+##                    y∈[1.05,1.45] в пике, R_y_max≤1.50 — без замаха, гард-пауза
+##                    у лица <3 кадров), левая низко;
+##   cast_push_l    — точное зеркало cast_push (L/R поменяны);
+##   left_bent_front — левая (пассивная) кисть не за спиной (z_min≥−0.05), хоть
+##                    раз впереди (z_max≥0.12), по высоте y∈[0.60,1.20];
 ##   throw          — замах: ∃кадр R_y≥1.55 при R_z≤0.15; выброс: ∃кадр
 ##                    R_z≥0.35 при y∈[1.05,1.70]; левая y<1.55 всё клипа.
 ## Бёдра у всех типов: |y−0.93|≤0.20 и снос xz<0.35 (ноги стоят).
 ## Запуск: --headless -s res://Generators/probe_hand_path.gd -- <type> <dir> [<type> <dir> ...]
+##         --headless -s res://Generators/probe_hand_path.gd -- --list-types
 
-const NJ := 30
-const SOMA_NAMES := ["Hips", "Spine1", "Spine2", "Chest", "Neck1", "Neck2", "Head", "Jaw",
-	"LeftEye", "RightEye", "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand",
-	"LeftHandThumbEnd", "LeftHandMiddleEnd", "RightShoulder", "RightArm", "RightForeArm",
-	"RightHand", "RightHandThumbEnd", "RightHandMiddleEnd", "LeftLeg", "LeftShin",
-	"LeftFoot", "LeftToeBase", "RightLeg", "RightShin", "RightFoot", "RightToeBase"]
-const SOMA_PARENTS := [-1, 0, 1, 2, 3, 4, 5, 6, 6, 6, 3, 10, 11, 12, 13, 13, 3, 16, 17, 18, 19, 19, 0, 22, 23, 24, 0, 26, 27, 28]
-const SOMA_OFFSETS := [
-	Vector3(0, 0, 0), Vector3(-0.00013727, 0.0500376256, -0.00053726669),
-	Vector3(-1.86574103e-9, 0.0712530139, -0.000298248546),
-	Vector3(-5.75188398e-9, 0.0755006305, -0.00815970992),
-	Vector3(-0.00181676517, 0.263112953, -0.00553348292),
-	Vector3(-2.85102231e-8, 0.0770939664, 0.0230258546),
-	Vector3(-4.5975437e-8, 0.0612891595, 0.0195370861),
-	Vector3(2.63687901e-5, 0.0047559225, 0.0309494062),
-	Vector3(0.0320638079, 0.0538020513, 0.0758688308),
-	Vector3(-0.0322244017, 0.05361869, 0.0755823359),
-	Vector3(0.0162165175, 0.232371641, 0.0511341324),
-	Vector3(0.149198457, 2.19397873e-8, -0.0550232576),
-	Vector3(0.287393078, 2.50268389e-9, -2.58787737e-5),
-	Vector3(0.270939812, -7.06625108e-9, 2.60897248e-5),
-	Vector3(0.122686267, -0.0322017573, 0.0483306876),
-	Vector3(0.190119595, -0.00312878387, -0.000339570373),
-	Vector3(-0.0138011824, 0.231803086, 0.0521415786),
-	Vector3(-0.150371962, 1.17387901e-7, -0.0554560437),
-	Vector3(-0.287366393, 1.87628082e-8, -2.59709359e-5),
-	Vector3(-0.271336198, -1.16767401e-9, 2.61269368e-5),
-	Vector3(-0.122642483, -0.0321145448, 0.0480403904),
-	Vector3(-0.190005945, -0.00306615542, -0.0003157343),
-	Vector3(0.10043214, -0.0843452671, 0.0259565473),
-	Vector3(-1e-8, -0.432217537, -0.00802912805),
-	Vector3(1e-8, -0.421550959, -0.0348152298),
-	Vector3(0, -0.0505947206, 0.132315294),
-	Vector3(-0.10047278, -0.0829525995, 0.0262031695),
-	Vector3(1e-8, -0.433622059, -0.00805555828),
-	Vector3(2e-8, -0.421173943, -0.0347839785),
-	Vector3(-3.42907669e-9, -0.0507960932, 0.132841956),
-]
+const SOMA = preload("res://Generators/soma_skeleton.gd")
+## Допустимые типы гейта (SSOT; `--list-types` печатает их по одному в строке).
+const VALID_TYPES := ["pistol_shoot", "pistol_shoot_l", "cast_push", "cast_push_l", "left_bent_front", "throw"]
 
 func _init() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	if args.size() == 1 and args[0] == "--list-types":
+		for tp in VALID_TYPES:
+			print(tp)
+		quit(0)
+		return
 	if args.size() < 2 or args.size() % 2 != 0:
-		print("GATE FAIL: аргументы: <type> <dir> парами")
+		print("GATE FAIL: аргументы: <type> <dir> парами (или --list-types)")
 		quit(1)
 		return
 	var fails := 0
@@ -85,7 +62,7 @@ func _probe(type: String, dir: String) -> bool:
 	var rots: PackedFloat32Array = ff.get_buffer(ff.get_length()).to_float32_array()
 	rf.close()
 	ff.close()
-	var frames := rots.size() / (NJ * 4)
+	var frames := rots.size() / (SOMA.NJ * 4)
 	if frames < 2:
 		print("GATE %s [%s]: FAIL — %d кадров" % [type, dir, frames])
 		return false
@@ -115,7 +92,7 @@ func _probe(type: String, dir: String) -> bool:
 	var release_k := -1
 	for k in frames:
 		var g: Dictionary = {}
-		_soma_fk(roots, rots, k, g)
+		SOMA.fk(roots, rots, k, g)
 		var rh: Vector3 = (g["RightHand"] as Transform3D).origin
 		var lh: Vector3 = (g["LeftHand"] as Transform3D).origin
 		var hp: Vector3 = (g["Hips"] as Transform3D).origin
@@ -214,14 +191,3 @@ func _summ(type: String, r_z_max: float, r_z_max_k: int, l_z_max: float, r_y_max
 		"throw":
 			return "R_y_max=%.2f L_y_max=%.2f" % [r_y_max, l_y_max]
 	return ""
-
-## FK сырого SOMA-кадра (глобальные трансформы всех костей).
-func _soma_fk(roots: PackedFloat32Array, rots: PackedFloat32Array, frame: int, g: Dictionary) -> void:
-	for j in NJ:
-		var base := frame * NJ * 4 + j * 4
-		var q := Quaternion(rots[base], rots[base + 1], rots[base + 2], rots[base + 3])
-		var pi: int = SOMA_PARENTS[j]
-		if pi < 0:
-			g[SOMA_NAMES[j]] = Transform3D(Basis(q), Vector3(roots[frame * 3], roots[frame * 3 + 1], roots[frame * 3 + 2]))
-		else:
-			g[SOMA_NAMES[j]] = (g[SOMA_NAMES[pi]] as Transform3D) * Transform3D(Basis(q), SOMA_OFFSETS[j])

@@ -1,5 +1,6 @@
 extends SceneTree
 const HEMI = preload("res://Generators/anim_quat_hemisphere.gd")
+const SOMA = preload("res://Generators/soma_skeleton.gd")
 ## Ретаргет НЕЙРО-анимаций kimodo.cpp (SOMA 30 суставов) → mixamorig_ (скин Ch24).
 ## Источник: Graphics/Animations/neuro_soma/<clip>/{root_positions,local_rotations_xyzw}.f32
 ## (frames×3 + frames×30×4, XYZW, локальные, fps=30).
@@ -105,45 +106,6 @@ const BONE_MAP := {
 	"RightToeBase": "mixamorig_RightToeBase",
 }
 
-## Скелет SOMA30 (дословная копия src/skeleton.hpp kimodo.cpp).
-const SOMA_NAMES := ["Hips", "Spine1", "Spine2", "Chest", "Neck1", "Neck2", "Head", "Jaw",
-	"LeftEye", "RightEye", "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand",
-	"LeftHandThumbEnd", "LeftHandMiddleEnd", "RightShoulder", "RightArm", "RightForeArm",
-	"RightHand", "RightHandThumbEnd", "RightHandMiddleEnd", "LeftLeg", "LeftShin",
-	"LeftFoot", "LeftToeBase", "RightLeg", "RightShin", "RightFoot", "RightToeBase"]
-const SOMA_PARENTS := [-1, 0, 1, 2, 3, 4, 5, 6, 6, 6, 3, 10, 11, 12, 13, 13, 3, 16, 17, 18, 19, 19, 0, 22, 23, 24, 0, 26, 27, 28]
-const SOMA_OFFSETS := [
-	Vector3(0, 0, 0), Vector3(-0.00013727, 0.0500376256, -0.00053726669),
-	Vector3(-1.86574103e-9, 0.0712530139, -0.000298248546),
-	Vector3(-5.75188398e-9, 0.0755006305, -0.00815970992),
-	Vector3(-0.00181676517, 0.263112953, -0.00553348292),
-	Vector3(-2.85102231e-8, 0.0770939664, 0.0230258546),
-	Vector3(-4.5975437e-8, 0.0612891595, 0.0195370861),
-	Vector3(2.63687901e-5, 0.0047559225, 0.0309494062),
-	Vector3(0.0320638079, 0.0538020513, 0.0758688308),
-	Vector3(-0.0322244017, 0.05361869, 0.0755823359),
-	Vector3(0.0162165175, 0.232371641, 0.0511341324),
-	Vector3(0.149198457, 2.19397873e-8, -0.0550232576),
-	Vector3(0.287393078, 2.50268389e-9, -2.58787737e-5),
-	Vector3(0.270939812, -7.06625108e-9, 2.60897248e-5),
-	Vector3(0.122686267, -0.0322017573, 0.0483306876),
-	Vector3(0.190119595, -0.00312878387, -0.000339570373),
-	Vector3(-0.0138011824, 0.231803086, 0.0521415786),
-	Vector3(-0.150371962, 1.17387901e-7, -0.0554560437),
-	Vector3(-0.287366393, 1.87628082e-8, -2.59709359e-5),
-	Vector3(-0.271336198, -1.16767401e-9, 2.61269368e-5),
-	Vector3(-0.122642483, -0.0321145448, 0.0480403904),
-	Vector3(-0.190005945, -0.00306615542, -0.0003157343),
-	Vector3(0.10043214, -0.0843452671, 0.0259565473),
-	Vector3(-1e-8, -0.432217537, -0.00802912805),
-	Vector3(1e-8, -0.421550959, -0.0348152298),
-	Vector3(0, -0.0505947206, 0.132315294),
-	Vector3(-0.10047278, -0.0829525995, 0.0262031695),
-	Vector3(1e-8, -0.433622059, -0.00805555828),
-	Vector3(2e-8, -0.421173943, -0.0347839785),
-	Vector3(-3.42907669e-9, -0.0507960932, 0.132841956),
-]
-
 var mix_rest: Dictionary = {}    # mixamorig имя → глоб rest скина (player.tscn, SSOT)
 var mix_parent: Dictionary = {}  # mixamorig имя → имя родителя ("" у корня)
 var rest_local: Dictionary = {}  # mixamorig имя → локальный rest (origin = длины костей цели)
@@ -218,7 +180,7 @@ func _retarget_one(clip_dir: String, out_name: String) -> Animation:
 	var roots: PackedFloat32Array = root_file.get_buffer(root_file.get_length()).to_float32_array()
 	rot_file.close()
 	root_file.close()
-	var nj := SOMA_NAMES.size()
+	var nj := SOMA.NAMES.size()
 	var frames := rots.size() / (nj * 4)
 	if frames == 0 or roots.size() != frames * 3:
 		_fail("битые .f32 в " + clip_dir)
@@ -300,7 +262,7 @@ func _retarget_one(clip_dir: String, out_name: String) -> Animation:
 	var pos_track := -1
 
 	for k in frames:
-		_soma_fk(roots, rots, k, g)
+		SOMA.fk(roots, rots, k, g)
 		var root_t := Vector3(roots[k * 3], roots[k * 3 + 1], roots[k * 3 + 2])
 		for key in emap:  # вставочный порядок = родители раньше потомков
 			var target: String = emap[key]
@@ -357,23 +319,10 @@ func _retarget_one(clip_dir: String, out_name: String) -> Animation:
 	HEMI.apply(out, rest_dict)
 	return out
 
-## Глобальный FK SOMA в кадре: G = G_parent · T(offset) · R(q);
-## корень Hips — позиция из root_positions кадра.
-func _soma_fk(roots: PackedFloat32Array, rots: PackedFloat32Array, frame: int, g: Dictionary) -> void:
-	var nj := SOMA_NAMES.size()
-	for j in nj:
-		var base := frame * nj * 4 + j * 4
-		var q := Quaternion(rots[base], rots[base + 1], rots[base + 2], rots[base + 3])
-		var pi: int = SOMA_PARENTS[j]
-		if pi < 0:
-			g[SOMA_NAMES[j]] = Transform3D(Basis(q), Vector3(roots[frame * 3], roots[frame * 3 + 1], roots[frame * 3 + 2]))
-		else:
-			g[SOMA_NAMES[j]] = g[SOMA_NAMES[pi]] * Transform3D(Basis(q), SOMA_OFFSETS[j])
-
 ## Родитель СОМЕДСКОГО ключа в пространстве данных (с учётом side_flip).
 func parent_key(key: String) -> String:
-	var pi: int = SOMA_PARENTS[SOMA_NAMES.find(key)]
-	var pname: String = SOMA_NAMES[pi] if pi >= 0 else ""
+	var pi: int = SOMA.PARENTS[SOMA.NAMES.find(key)]
+	var pname: String = SOMA.NAMES[pi] if pi >= 0 else ""
 	return _mirror_name(pname) if side_flip else pname
 
 ## Аналитическая T-поза SOMA — ТОЛЬКО для side-чека (знак X кисти).
@@ -381,10 +330,10 @@ func parent_key(key: String) -> String:
 ## живёт в root_positions) — см. историю бага в шапке.
 func _build_soma_neutral() -> void:
 	g_ref.clear()
-	for j in SOMA_NAMES.size():
-		var local := Transform3D(Basis.IDENTITY, SOMA_OFFSETS[j])
-		var pi: int = SOMA_PARENTS[j]
-		g_ref[SOMA_NAMES[j]] = g_ref[SOMA_NAMES[pi]] * local if pi >= 0 else local
+	for j in SOMA.NAMES.size():
+		var local := Transform3D(Basis.IDENTITY, SOMA.OFFSETS[j])
+		var pi: int = SOMA.PARENTS[j]
+		g_ref[SOMA.NAMES[j]] = g_ref[SOMA.NAMES[pi]] * local if pi >= 0 else local
 	print("NEUTRAL REF: %d суставов SOMA (T-поза из офсетов, только side-check)" % g_ref.size())
 
 static func _mirror_name(n: String) -> String:

@@ -18,11 +18,11 @@
 
 | Что | Где |
 |---|---|
-| Нейро-движок | `D:\nn\kimodo.cpp` (клон localai-org/kimodo.cpp, CPU-сборка) |
+| Нейро-движок | `D:\nn\kimodo.cpp` (клон localai-org/kimodo.cpp, CPU-сборка; для `agent-tools anim` — read-only, staging только в work_dir) |
 | Бинарник | `D:\nn\kimodo.cpp\build\cpu\kmd-generate.exe` (**bin/ содержит только DLL!**) |
 | Модели | `weights\kimodo-soma-rp-v1.1-f32.gguf` (1.13 ГБ, движение) + `weights\Llama-3-Kimodo-Q6_K.gguf` (6.32 ГБ, текст) |
-| Промпты | `D:\nn\kimodo.cpp\prompts\<clip>.txt` (plain English, 3–6 предложений) |
-| Выход генерации | `D:\nn\kimodo.cpp\out\<clip>\{root_positions,local_rotations_xyzw}.f32` |
+| Промпты | staging `work_dir`: `<work_dir>/<clip>/<run_id>/prompt.txt` (plain English, 3–6 предложений); исходник — где удобно (`--prompt-file F`) |
+| Выход генерации | `work_dir`: `D:\nn\anim_outputs\<clip>\<run_id>\s<seed>\{root_positions,local_rotations_xyzw}.f32` (по умолчанию `<kimodo_dir>/../anim_outputs`) |
 | В проекте (SSOT данных) | `res://Graphics/Animations/neuro_soma/<clip>/` — те же 2 файла + `prompt.txt` (провенанс) |
 | CLI kimodo.cpp | см. `src/generate.cpp`; скелет SOMA30 — `src/skeleton.hpp` (soma30_spec) |
 
@@ -42,32 +42,75 @@ cd /d/nn/kimodo.cpp && PATH="/d/nn/kimodo.cpp/build/cpu/bin:/d/nn/kimodo.cpp/bui
 Всё в Godot 4.8-beta3 из корня проекта, bash-путь:
 `"/d/Programs/Godot/Godot_v4.8-beta3/Godot_v4.8-beta3_win64_console.exe"` (далее `$G`).
 
-### Быстрый путь — тул `agent-tools anim` (19.11.26)
+### Быстрый путь — `scripts/anim_pipeline.ps1` (27.12.26)
 
-Шаги 1–4 закрыты одной командой (промпт → сиды kmd-generate ПАРАЛЛЕЛЬНО →
-гейт хореографии → победитель в neuro_soma с prompt.txt). Без PASS гейта
-в проект ничего не попадает (EXIT≠0):
+Шаги 1–7 закрывает один запуск; пути к Godot/agent-tools/kimodo — в
+`scripts/anim_pipeline.json` (env `GODOT_EXE` / `KIMODO_DIR` / `KIMODO_WORK_DIR` /
+`AGENT_TOOLS_EXE` перекрывают JSON):
 
-```bash
-D:/Projects/cross-app-plugins/bin/agent-tools.exe anim --name <clip> \
-  (--prompt "..." | --prompt-file <файл>) [--type cast_push] [--seeds 3]
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/anim_pipeline.ps1 `
+  -Name <clip> -Type <type> (-Prompt "..." | -PromptFile F) `
+  [-Frames 24] [-Steps 50] [-Seeds 3] [-SeedBase 42] [-Jobs N] [-Timeout SEC] `
+  [-GateTimeout SEC] [-Force] [-Apply] [-Verify]
 ```
 
-- `--type` — тип гейта (§5): cast_push | cast_push_l | pistol_shoot |
-  pistol_shoot_l | left_bent_front | throw | none (пропустить гейт).
-- Шаги 5–7 (ретаргет/тесты/смоук) тул НЕ запускает — печатает их как next steps.
+- `-Name` — подкаталог `Graphics/Animations/neuro_soma/<Name>` (латиница/цифры/`_`).
+- `-Type` — тип численного гейта (§5); проверяется по `probe_hand_path.gd -- --list-types`:
+  cast_push | cast_push_l | pistol_shoot | pistol_shoot_l | left_bent_front | throw.
+  Гейт обязателен: без PASS победитель в проект не ставится.
+- Без `-Apply`/`-Verify` скрипт печатает ручные команды шагов 5–7 (с `--path`).
+  `-Apply` — плюс ретаргет (нужен TASKS-вход в `retarget_soma_anims.gd` на `<Name>`),
+  `-Verify` — плюс `test_soma_invariants.gd`, `test_cast_anims.gd` и смоук `MainArena`.
+  Таймауты — `timeouts` в JSON; остановка на первом ненулевом коде.
+
+### Тул `agent-tools anim` — подкоманды (27.12.26, ядро `plugin-anim-engine/core`)
+
+```
+agent-tools anim status   [--kimodo DIR] [--work-dir DIR] [--json]
+agent-tools anim generate --name <clip> (--prompt "..." | --prompt-file F) [опции]
+agent-tools anim clean    [--kimodo DIR] [--work-dir DIR] [--keep 5] [--json]
+```
+
+- `status` — preflight: `build/cpu/kmd-generate.exe`, DLL в `build/cpu/bin`, оба `.gguf` > 0,
+  `work_dir` вне клона kimodo.cpp, проба записи.
+- `generate` — сиды kmd-generate (пул `--jobs`, таймаут `--timeout`, Ctrl+C),
+  `--gate-cmd "<CMD с {dir}>"` на каждый готовый сид (env `ANIM_CANDIDATE_DIR`,
+  первый exit 0 = победитель, остальные сиды гасятся; печатаются строки `GATE*`/`PATH*`
+  и stderr при провале), `--out-dir <каталог>` — атомарная установка победителя
+  (`root_positions.f32`, `local_rotations_xyzw.f32`, `prompt.txt`, `meta.json`),
+  `--force` — разрешить перезапись существующего `--out-dir`.
+- `clean` — удалить старые прогоны в `work_dir`, оставив `--keep` свежих на клип.
+- Пути не захардкожены: флаги → env (`KIMODO_DIR`, `KIMODO_WORK_DIR`) →
+  `<exe_dir>/anim_config.json`; по умолчанию `work_dir = <kimodo>/../anim_outputs`
+  (`D:\nn\anim_outputs`).
+- Коды возврата: 0 успех/`--help`, 2 ошибка ввода, 4 движок не готов / все сиды
+  или гейт провалились / отмена.
+
+Пример ручного запуска шагов 1–4 (без ps1):
+
+```powershell
+D:/Projects/cross-app-plugins/bin/agent-tools.exe anim generate --name cast_push `
+  --prompt-file prompts/cast_push.txt --frames 24 --seeds 3 `
+  --kimodo D:/nn/kimodo.cpp --work-dir D:/nn/anim_outputs `
+  --out-dir D:/Projects/3d_game/Graphics/Animations/neuro_soma/cast_push --force `
+  --gate-cmd '"D:/Programs/Godot/Godot_v4.8-beta3/Godot_v4.8-beta3_win64_console.exe" --headless --path D:/Projects/3d_game -s res://Generators/probe_hand_path.gd -- cast_push "{dir}"'
+```
+
+- Шаги 5–7 (ретаргет/тесты/смоук) тул НЕ запускает (без `-Apply`/`-Verify` ps1 их печатает
+  как ручные команды).
 - Лотерея хореографии никуда не делась: неудачный промпт → тюнинг (§4) и/или
   другие сиды, повтор. RAM ~8 ГБ на процесс сидов.
 - Подробности — README `tools/agent-tools` в cross-app-plugins.
 
-1. **Промпт** → `D:\nn\kimodo.cpp\prompts\<clip>.txt` (§4 — правила написания).
+1. **Промпт** → файл plain English (§4 — правила написания); `generate --prompt-file F` кладёт его в staging `work_dir`.
 2. **Генерация 2–4 сидов** параллельно/подряд (§1 CLI). Сиды — ЛОТЕРЕЯ: один промпт даёт
    разные хореографии; победителя выбирает гейт, не глаз.
 3. **Гейт хореографии (ДО ретаргета!):**
    `$G --headless -s res://Generators/probe_hand_path.gd -- <type> <dir> [<type> <dir> ...]`
    Типы и пороги — §5. EXIT≠0 = клип бракуется, следующий сид.
 4. **Композит/зеркало** при нужде: `compose_cast_push.gd` (чужая вторая рука), `mirror_cast_push.gd` (зеркало данных).
-   Победитель копируется в `res://Graphics/Animations/neuro_soma/<clip>/` (+ prompt.txt с провенансом).
+   Победитель ставится в `res://Graphics/Animations/neuro_soma/<clip>/` (`--out-dir`: атомарно, + `prompt.txt` провенанс и `meta.json`).
 5. **Ретаргет:** `$G --headless -s res://Generators/retarget_soma_anims.gd` — пишет все клипы
    TASKS в `shared_animations.res` (23 трека, пути `Skeleton3D:mixamorig_*`), вычищает LEGACY.
 6. **Тесты:**
